@@ -436,37 +436,16 @@ Widget _paginationBar({
   );
 }
 
-Widget _tableHeaderCell(String label, {int flex = 1}) {
-  return Expanded(
-    flex: flex,
-    child: Text(
-      label,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: const TextStyle(
-        fontSize: 12.5,
-        fontWeight: FontWeight.w800,
-        color: OptacaAdminTheme.text,
-      ),
-    ),
-  );
-}
-
-Widget _tableBodyCell(
-  Widget child, {
-  int flex = 1,
-}) {
-  return Expanded(flex: flex, child: child);
-}
-
 Widget _ellipsize(
   String text, {
   TextStyle? style,
   int maxLines = 1,
+  TextAlign? textAlign,
 }) {
   return Text(
     text,
     maxLines: maxLines,
+    textAlign: textAlign,
     overflow: TextOverflow.ellipsis,
     softWrap: maxLines > 1,
     style: style ??
@@ -482,8 +461,36 @@ Widget _responsiveAccountTable({
   required List<int> flexes,
   required List<Widget> Function(Map<String, dynamic> row) buildCells,
   required List<Map<String, dynamic>> rows,
+  List<Alignment>? alignments,
 }) {
   assert(headers.length == flexes.length);
+  final cellAlign = alignments ??
+      List<Alignment>.filled(headers.length, Alignment.centerLeft);
+  const line = BorderSide(color: OptacaAdminTheme.border);
+
+  Widget columnCell({
+    required int index,
+    required Widget child,
+    required bool header,
+  }) {
+    return Expanded(
+      flex: flexes[index],
+      child: Container(
+        alignment: cellAlign[index],
+        padding: EdgeInsets.symmetric(
+          horizontal: 12,
+          vertical: header ? 12 : 10,
+        ),
+        decoration: BoxDecoration(
+          border: Border(
+            left: index == 0 ? BorderSide.none : line,
+          ),
+        ),
+        child: child,
+      ),
+    );
+  }
+
   return Container(
     width: double.infinity,
     decoration: OptacaPortalUi.card(),
@@ -492,32 +499,48 @@ Widget _responsiveAccountTable({
       children: [
         Container(
           width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          color: OptacaAdminTheme.lightOrange.withValues(alpha: 0.45),
+          color: OptacaAdminTheme.lightOrange.withValues(alpha: 0.55),
           child: Row(
             children: [
               for (var i = 0; i < headers.length; i++)
-                _tableHeaderCell(headers[i], flex: flexes[i]),
+                columnCell(
+                  index: i,
+                  header: true,
+                  child: Text(
+                    headers[i],
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: cellAlign[i] == Alignment.center
+                        ? TextAlign.center
+                        : TextAlign.start,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: OptacaAdminTheme.text,
+                    ),
+                  ),
+                ),
             ],
           ),
         ),
-        for (var i = 0; i < rows.length; i++) ...[
-          if (i > 0)
-            const Divider(height: 1, color: OptacaAdminTheme.border),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        for (var i = 0; i < rows.length; i++)
+          Container(
+            decoration: BoxDecoration(
+              border: Border(top: i == 0 ? BorderSide.none : line),
+              color: i.isOdd ? const Color(0xFFFFFBF7) : Colors.white,
+            ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 for (var c = 0; c < flexes.length; c++)
-                  _tableBodyCell(
-                    buildCells(rows[i])[c],
-                    flex: flexes[c],
+                  columnCell(
+                    index: c,
+                    header: false,
+                    child: buildCells(rows[i])[c],
                   ),
               ],
             ),
           ),
-        ],
       ],
     ),
   );
@@ -1214,7 +1237,16 @@ class _LguAccountsTabState extends State<_LguAccountsTab> {
                   'Date Created',
                   'Actions',
                 ],
-                flexes: const [2, 2, 3, 1, 1, 2, 1],
+                flexes: const [2, 2, 3, 1, 2, 2, 1],
+                alignments: const [
+                  Alignment.centerLeft,
+                  Alignment.centerLeft,
+                  Alignment.centerLeft,
+                  Alignment.centerLeft,
+                  Alignment.center,
+                  Alignment.center,
+                  Alignment.center,
+                ],
                 rows: _accounts,
                 buildCells: (account) => [
                   _ellipsize(
@@ -1244,11 +1276,9 @@ class _LguAccountsTabState extends State<_LguAccountsTab> {
                     _isMissingLguAccount(account)
                         ? '—'
                         : _formatDate(account['createdAtMs']),
+                    textAlign: TextAlign.center,
                   ),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: _actionsMenu(account),
-                  ),
+                  _actionsMenu(account),
                 ],
               );
             },
@@ -1401,6 +1431,38 @@ class _LguAccountFormDialogState extends State<_LguAccountFormDialog> {
     }
   }
 
+  Widget _labeledField(String label, Widget field) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w700,
+              color: OptacaAdminTheme.text,
+            ),
+          ),
+          const SizedBox(height: 6),
+          field,
+        ],
+      ),
+    );
+  }
+
+  InputDecoration _fieldDecoration({String? hint, String? helper}) {
+    return InputDecoration(
+      hintText: hint,
+      helperText: helper,
+      helperMaxLines: 2,
+      isDense: true,
+      floatingLabelBehavior: FloatingLabelBehavior.never,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
@@ -1410,67 +1472,89 @@ class _LguAccountFormDialogState extends State<_LguAccountFormDialog> {
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              TextField(
-                controller: _name,
-                enabled: !_saving,
-                decoration: const InputDecoration(labelText: 'Full Name'),
+              _labeledField(
+                'Full Name',
+                TextField(
+                  controller: _name,
+                  enabled: !_saving,
+                  textInputAction: TextInputAction.next,
+                  decoration: _fieldDecoration(hint: 'Full name'),
+                ),
               ),
-              TextField(
-                controller: _email,
-                enabled: !_saving,
-                decoration: const InputDecoration(labelText: 'Email Address'),
+              _labeledField(
+                'Email Address',
+                TextField(
+                  controller: _email,
+                  enabled: !_saving,
+                  keyboardType: TextInputType.emailAddress,
+                  textInputAction: TextInputAction.next,
+                  decoration: _fieldDecoration(hint: 'name@lgu.gov.ph'),
+                ),
               ),
-              DropdownButtonFormField<String>(
-                initialValue: _municipalityId,
-                decoration: const InputDecoration(labelText: 'Municipality / City'),
-                items: [
-                  for (final m in kOptacaMunicipalityOptions)
-                    DropdownMenuItem(value: m.id, child: Text(m.name)),
-                ],
-                onChanged: _saving
-                    ? null
-                    : (v) => setState(() => _municipalityId = v ?? _municipalityId),
+              _labeledField(
+                'Municipality / City',
+                DropdownButtonFormField<String>(
+                  initialValue: _municipalityId,
+                  isExpanded: true,
+                  decoration: _fieldDecoration(),
+                  items: [
+                    for (final m in kOptacaMunicipalityOptions)
+                      DropdownMenuItem(value: m.id, child: Text(m.name)),
+                  ],
+                  onChanged: _saving
+                      ? null
+                      : (v) => setState(() => _municipalityId = v ?? _municipalityId),
+                ),
               ),
-              DropdownButtonFormField<String>(
-                initialValue: _role,
-                decoration: const InputDecoration(labelText: 'Role'),
-                items: const [
-                  DropdownMenuItem(
-                    value: 'tourism',
-                    child: Text('LGU Admin'),
-                  ),
-                ],
-                onChanged: _saving
-                    ? null
-                    : (v) => setState(() => _role = v ?? _role),
+              _labeledField(
+                'Role',
+                DropdownButtonFormField<String>(
+                  initialValue: _role,
+                  isExpanded: true,
+                  decoration: _fieldDecoration(),
+                  items: const [
+                    DropdownMenuItem(
+                      value: 'tourism',
+                      child: Text('LGU Admin'),
+                    ),
+                  ],
+                  onChanged: _saving
+                      ? null
+                      : (v) => setState(() => _role = v ?? _role),
+                ),
               ),
               if (!_editing) ...[
-                TextField(
-                  controller: _password,
-                  enabled: !_saving,
-                  obscureText: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Temporary Password',
-                    helperText: '8+ characters with upper, lower, and a number',
+                _labeledField(
+                  'Temporary Password',
+                  TextField(
+                    controller: _password,
+                    enabled: !_saving,
+                    obscureText: true,
+                    textInputAction: TextInputAction.next,
+                    decoration: _fieldDecoration(
+                      hint: 'Temporary password',
+                      helper: '8+ characters with upper, lower, and a number',
+                    ),
                   ),
                 ),
-                TextField(
-                  controller: _confirm,
-                  enabled: !_saving,
-                  obscureText: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Confirm Password',
+                _labeledField(
+                  'Confirm Password',
+                  TextField(
+                    controller: _confirm,
+                    enabled: !_saving,
+                    obscureText: true,
+                    textInputAction: TextInputAction.done,
+                    decoration: _fieldDecoration(hint: 'Confirm password'),
                   ),
                 ),
               ],
-              if (_error != null) ...[
-                const SizedBox(height: 10),
+              if (_error != null)
                 Text(
                   _error!,
                   style: const TextStyle(color: Color(0xFFDC2626), fontSize: 13),
                 ),
-              ],
             ],
           ),
         ),

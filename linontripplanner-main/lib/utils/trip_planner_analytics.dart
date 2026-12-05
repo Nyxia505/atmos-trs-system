@@ -6,10 +6,17 @@ enum TripTrendGrain { daily, weekly, monthly, yearly }
 
 /// One saved plan plus the timestamp used for trend grouping.
 class AnalyticTripPlan {
-  const AnalyticTripPlan({required this.plan, this.savedAt});
+  const AnalyticTripPlan({
+    required this.plan,
+    this.savedAt,
+    this.touristId = '',
+  });
 
   final SavedTripPlan plan;
   final DateTime? savedAt;
+
+  /// Firebase Auth uid of the tourist who saved the plan (`tourist_trip.touristId`).
+  final String touristId;
 }
 
 class TripTrendPoint {
@@ -436,6 +443,10 @@ class TripPlannerAnalyticsSnapshot {
     required this.durations,
     required this.distinctDestinations,
     required this.distinctMunicipalities,
+    required this.uniquePlannerCount,
+    required this.plansMissingTouristId,
+    required this.successfulCount,
+    required this.abandonedCount,
     required this.averageDays,
     required this.coastal,
     required this.highland,
@@ -453,6 +464,19 @@ class TripPlannerAnalyticsSnapshot {
   final List<TripRankRow> durations;
   final int distinctDestinations;
   final int distinctMunicipalities;
+
+  /// Distinct non-empty [AnalyticTripPlan.touristId] values in [scoped].
+  final int uniquePlannerCount;
+
+  /// Scoped plans with no tourist id (omitted from [uniquePlannerCount]).
+  final int plansMissingTouristId;
+
+  /// Finished itineraries in the selected period. Older plans with no status
+  /// count as finished.
+  final int successfulCount;
+
+  /// Itineraries generated but not finished (status `draft`).
+  final int abandonedCount;
   final double? averageDays;
   final int coastal;
   final int highland;
@@ -471,6 +495,7 @@ class TripPlannerAnalyticsSnapshot {
     required TripTrendWindow window,
   }) {
     var skipped = 0;
+    var abandoned = 0;
     final scoped = <AnalyticTripPlan>[];
     for (final row in plans) {
       final at = row.savedAt;
@@ -478,7 +503,12 @@ class TripPlannerAnalyticsSnapshot {
         skipped++;
         continue;
       }
-      if (window.contains(at)) scoped.add(row);
+      if (!window.contains(at)) continue;
+      if (row.plan.status == SavedTripPlan.statusDraft) {
+        abandoned++;
+        continue;
+      }
+      scoped.add(row);
     }
 
     final destCounts = <String, int>{};
@@ -505,9 +535,17 @@ class TripPlannerAnalyticsSnapshot {
     var coastalCount = 0;
     var highlandCount = 0;
     var missingRoute = 0;
+    final plannerIds = <String>{};
+    var missingTouristId = 0;
 
     for (final row in scoped) {
       final plan = row.plan;
+      final touristId = row.touristId.trim();
+      if (touristId.isEmpty) {
+        missingTouristId++;
+      } else {
+        plannerIds.add(touristId);
+      }
       final spots = destinationEntries(plan);
       for (final spot in spots) {
         destCounts[spot.id] = (destCounts[spot.id] ?? 0) + 1;
@@ -559,6 +597,10 @@ class TripPlannerAnalyticsSnapshot {
       ],
       distinctDestinations: destCounts.length,
       distinctMunicipalities: muniCounts.length,
+      uniquePlannerCount: plannerIds.length,
+      plansMissingTouristId: missingTouristId,
+      successfulCount: scoped.length,
+      abandonedCount: abandoned,
       averageDays: dayPlans == 0 ? null : daySum / dayPlans,
       coastal: coastalCount,
       highland: highlandCount,

@@ -15,6 +15,7 @@ import 'municipality_bus_terminals.dart';
 import 'services/admin_live_collections.dart';
 import 'services/admin_session_bootstrap.dart';
 import 'services/auth_roles.dart';
+import 'services/spot_category_store.dart';
 import 'municipality_performance.dart';
 import 'trip_planner_analytics_tab.dart';
 import 'services/public_firestore_read.dart';
@@ -24,8 +25,6 @@ import 'services/spot_ratings_store.dart';
 import 'services/bus_location_store.dart';
 import 'services/tourism_session.dart' show tourismCatalogRevision;
 import 'services/tourist_spot_unique_views_service.dart';
-import 'admin_announcements_tab.dart';
-import 'admin_event_form_page.dart';
 import 'admin_bus_locations_tab.dart';
 import 'admin_matrix_fares_tab.dart';
 import 'admin_reports_tab.dart';
@@ -35,16 +34,16 @@ import 'auth/auth_navigation.dart';
 import 'theme/tourism_app_theme.dart';
 import 'trip_plan_host_bridge.dart';
 import 'utils/spot_coordinates.dart';
-import 'widgets/admin_bulk_selection_bar.dart';
 import 'widgets/admin_featured_spot_picker.dart';
 import 'widgets/admin_high_rating_spots_map.dart';
+import 'widgets/add_category_dialog.dart';
 import 'widgets/admin_spot_location_picker.dart';
 import 'widgets/admin_tourist_spot_details_dialog.dart';
 import 'widgets/municipality_image.dart';
 import 'widgets/optaca_accounts_panel.dart';
+import 'widgets/optaca_events_posts_page.dart';
 import 'widgets/optaca_portal_ui.dart';
 import 'widgets/responsive_layout.dart';
-import 'widgets/tourism_events_calendar.dart';
 import 'widgets/tourism_plan_ui.dart';
 import 'widgets/user_profile_avatar.dart';
 
@@ -204,8 +203,13 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Tabs with in-content cream headers skip chrome titles.
-        if (!useDrawer && selected != 2 && selected != 3 && selected != 6)
+        // Overview uses the photo banner as its header. Other tabs with
+        // in-content titles also skip this chrome bar.
+        if (!useDrawer &&
+            selected != 0 &&
+            selected != 2 &&
+            selected != 3 &&
+            selected != 6)
         _GovernorPageHeader(
           title: _portalPageTitle(selected),
         ),
@@ -415,27 +419,38 @@ class _GovernorSidebar extends StatelessWidget {
     return AnimatedContainer(
       duration: const Duration(milliseconds: 220),
       curve: Curves.easeOutCubic,
-      width: fullWidth ? double.infinity : (collapsed ? 84 : 276),
+      width: fullWidth ? double.infinity : (collapsed ? 84 : 250),
       decoration: BoxDecoration(
         gradient: OptacaAdminTheme.sidebarGradient,
         borderRadius: fullWidth
             ? BorderRadius.zero
             : const BorderRadius.only(
-                topRight: Radius.circular(18),
-                bottomRight: Radius.circular(18),
+                topRight: Radius.circular(22),
+                bottomRight: Radius.circular(22),
               ),
         boxShadow: fullWidth
             ? null
             : [
                 BoxShadow(
-                  color: OptacaAdminTheme.primary.withValues(alpha: 0.28),
-                  blurRadius: 22,
-                  offset: const Offset(4, 0),
+                  color: OptacaAdminTheme.primary.withValues(alpha: 0.18),
+                  blurRadius: 28,
+                  offset: const Offset(6, 0),
                 ),
               ],
       ),
       clipBehavior: Clip.antiAlias,
-      child: SafeArea(
+      child: Stack(
+        children: [
+          const Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: 150,
+            child: IgnorePointer(
+              child: CustomPaint(painter: _SidebarPalmPainter()),
+            ),
+          ),
+          SafeArea(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -508,111 +523,37 @@ class _GovernorSidebar extends StatelessWidget {
             ),
             if (!collapsed)
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+                padding: const EdgeInsets.fromLTRB(16, 2, 16, 12),
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                   decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.18),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.28)),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.08),
-                        blurRadius: 8,
-                        offset: const Offset(0, 2),
+                    color: Colors.white.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(22),
+                    border:
+                        Border.all(color: Colors.white.withValues(alpha: 0.24)),
+                  ),
+                  child: const Row(
+                    children: [
+                      Icon(Icons.place_outlined, color: Colors.white, size: 14),
+                      SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'Misamis Occidental',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                       ),
                     ],
-                  ),
-                  child: const Text(
-                    'Misamis Occidental',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w600,
-                    ),
                   ),
                 ),
               ),
             Expanded(child: _navList()),
-            if (!collapsed &&
-                TripPlanHostBridge.openAtmosStaffModule != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
-                child: Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(14),
-                    onTap: () {
-                      unawaited(
-                        TripPlanHostBridge.openAtmosStaffModule!(context),
-                      );
-                    },
-                    child: Ink(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.16),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.28),
-                        ),
-                      ),
-                      child: const Row(
-                        children: [
-                          Icon(
-                            Icons.dashboard_customize_outlined,
-                            color: Colors.white,
-                            size: 18,
-                          ),
-                          SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'Open ATMOS TRS module',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w700,
-                                fontSize: 12.5,
-                              ),
-                            ),
-                          ),
-                          Icon(
-                            Icons.arrow_forward_rounded,
-                            color: Colors.white,
-                            size: 18,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              )
-            else if (!collapsed)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
-                child: Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
-                  ),
-                  child: const Row(
-                    children: [
-                      Icon(Icons.verified_outlined, color: Colors.white, size: 18),
-                      SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'OPTACA Admin',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 12.5,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
             Padding(
               padding: EdgeInsets.fromLTRB(collapsed ? 10 : 16, 4, collapsed ? 10 : 16, 16),
               child: collapsed
@@ -652,6 +593,8 @@ class _GovernorSidebar extends StatelessWidget {
           ],
         ),
       ),
+        ],
+      ),
     );
   }
 
@@ -685,26 +628,30 @@ class _GovernorSidebar extends StatelessWidget {
 
   Widget _navList() {
     return ListView(
-      padding: EdgeInsets.fromLTRB(collapsed ? 8 : 12, 4, collapsed ? 8 : 12, 12),
+      padding:
+          EdgeInsets.fromLTRB(collapsed ? 8 : 12, 6, collapsed ? 8 : 12, 14),
       children: [
         for (final section in _kNavSections) ...[
           if (!collapsed && section.title != null)
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 16, 12, 8),
+              padding: const EdgeInsets.fromLTRB(12, 18, 12, 8),
               child: Text(
                 section.title!.toUpperCase(),
                 style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.78),
-                  fontSize: 10.5,
+                  color: Colors.white.withValues(alpha: 0.72),
+                  fontSize: 10,
                   fontWeight: FontWeight.w700,
-                  letterSpacing: 1.4,
+                  letterSpacing: 1.5,
                 ),
               ),
             )
           else if (collapsed && section.title != null)
             Padding(
-              padding: const EdgeInsets.fromLTRB(8, 10, 8, 6),
-              child: Divider(color: Colors.white.withValues(alpha: 0.28), height: 1),
+              padding: const EdgeInsets.fromLTRB(10, 12, 10, 6),
+              child: Divider(
+                color: Colors.white.withValues(alpha: 0.22),
+                height: 1,
+              ),
             ),
           for (final index in section.indices) _navTile(index),
         ],
@@ -715,46 +662,48 @@ class _GovernorSidebar extends StatelessWidget {
   Widget _navTile(int index) {
     final item = _kGovernorNavItems[index];
     final selected = selectedIndex == index;
+    const activeBg = Color(0xFFFFF6EC);
     final tile = Padding(
-      padding: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.only(bottom: 6),
       child: Material(
         color: Colors.transparent,
         child: InkWell(
           onTap: () => onSelect(index),
-          borderRadius: BorderRadius.circular(12),
-          hoverColor: Colors.white.withValues(alpha: selected ? 0.12 : 0.14),
-          splashColor: Colors.white.withValues(alpha: 0.22),
-          highlightColor: Colors.white.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(14),
+          hoverColor: Colors.white.withValues(alpha: selected ? 0.08 : 0.12),
+          splashColor: Colors.white.withValues(alpha: 0.18),
+          highlightColor: Colors.white.withValues(alpha: 0.08),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 180),
             curve: Curves.easeOut,
             padding: EdgeInsets.symmetric(
               horizontal: collapsed ? 0 : 12,
-              vertical: collapsed ? 11 : 12,
+              vertical: collapsed ? 11 : 11,
             ),
             decoration: BoxDecoration(
-              color: selected ? Colors.white : Colors.transparent,
+              color: selected ? activeBg : Colors.transparent,
               borderRadius: BorderRadius.circular(12),
               boxShadow: selected
                   ? [
                       BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.12),
-                        blurRadius: 12,
-                        offset: const Offset(0, 4),
+                        color: const Color(0xFF7C2D12).withValues(alpha: 0.12),
+                        blurRadius: 10,
+                        offset: const Offset(0, 3),
                       ),
                     ]
                   : null,
             ),
             child: Row(
-              mainAxisAlignment:
-                  collapsed ? MainAxisAlignment.center : MainAxisAlignment.start,
+              mainAxisAlignment: collapsed
+                  ? MainAxisAlignment.center
+                  : MainAxisAlignment.start,
               children: [
                 Icon(
                   item.icon,
-                  size: 21,
+                  size: 20,
                   color: selected
                       ? OptacaAdminTheme.primary
-                      : Colors.white.withValues(alpha: 0.95),
+                      : Colors.white.withValues(alpha: 0.94),
                 ),
                 if (!collapsed) ...[
                   const SizedBox(width: 12),
@@ -764,12 +713,14 @@ class _GovernorSidebar extends StatelessWidget {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 13.5,
+                        fontSize: 13.2,
                         height: 1.2,
-                        fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
+                        fontWeight:
+                            selected ? FontWeight.w800 : FontWeight.w500,
                         color: selected
                             ? OptacaAdminTheme.primary
                             : Colors.white.withValues(alpha: 0.95),
+                        letterSpacing: -0.1,
                       ),
                     ),
                   ),
@@ -798,46 +749,49 @@ class _GovernorPageHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: OptacaAdminTheme.lightOrange,
-      elevation: 0,
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.fromLTRB(28, 16, 28, 14),
-        decoration: BoxDecoration(
-          color: OptacaAdminTheme.lightOrange,
-          border: const Border(bottom: BorderSide(color: OptacaAdminTheme.border)),
-          boxShadow: [
-            BoxShadow(
-              color: OptacaAdminTheme.primary.withValues(alpha: 0.06),
-              blurRadius: 12,
-              offset: const Offset(0, 4),
-            ),
-          ],
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              width: 40,
-              height: 4,
-              margin: const EdgeInsets.only(bottom: 10),
-              decoration: BoxDecoration(
-                color: OptacaAdminTheme.primary,
-                borderRadius: BorderRadius.circular(4),
+    return ColoredBox(
+      color: OptacaAdminTheme.background,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.fromLTRB(20, 14, 14, 14),
+          decoration: BoxDecoration(
+            color: OptacaAdminTheme.primary,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.white,
+                    letterSpacing: -0.3,
+                    height: 1.15,
+                  ),
+                ),
               ),
-            ),
-            Text(
-              title,
-              style: const TextStyle(
-                fontSize: 24,
-                fontWeight: FontWeight.w800,
-                color: OptacaAdminTheme.text,
-                letterSpacing: -0.4,
-                height: 1.1,
+              const SizedBox(width: 12),
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.18),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.notifications_none_rounded,
+                  color: Colors.white,
+                  size: 20,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -863,8 +817,8 @@ class _TouristMonitoringHost extends StatelessWidget {
               icon: const Icon(Icons.fact_check_outlined, size: 18),
               label: const Text('QR check-in history'),
               style: FilledButton.styleFrom(
-                backgroundColor: OptacaAdminTheme.lightOrange,
-                foregroundColor: OptacaAdminTheme.darkOrange,
+                backgroundColor: OptacaAdminTheme.primary,
+                foregroundColor: Colors.white,
               ),
             ),
           ),
@@ -888,65 +842,9 @@ class _EventsAndAnnouncementsHost extends StatefulWidget {
 }
 
 class _EventsAndAnnouncementsHostState extends State<_EventsAndAnnouncementsHost> {
-  int _page = 0;
-
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-          child: Container(
-            padding: const EdgeInsets.all(6),
-            decoration: OptacaAdminTheme.cardDecoration,
-            child: SizedBox(
-              width: double.infinity,
-              child: SegmentedButton<int>(
-                showSelectedIcon: false,
-                segments: const [
-                  ButtonSegment(
-                    value: 0,
-                    icon: Icon(Icons.campaign_outlined, size: 18),
-                    label: Text('Announcements'),
-                  ),
-                  ButtonSegment(
-                    value: 1,
-                    icon: Icon(Icons.event_outlined, size: 18),
-                    label: Text('Events'),
-                  ),
-                ],
-                selected: {_page},
-                onSelectionChanged: (next) {
-                  setState(() => _page = next.first);
-                },
-              ),
-            ),
-          ),
-        ),
-        Expanded(
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              TickerMode(
-                enabled: _page == 0,
-                child: Offstage(
-                  offstage: _page != 0,
-                  child: AdminAnnouncementsTab(onChanged: widget.onChanged),
-                ),
-              ),
-              TickerMode(
-                enabled: _page == 1,
-                child: Offstage(
-                  offstage: _page != 1,
-                  child: _EventsListTab(onChanged: widget.onChanged),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
+    return OptacaEventsPostsPage(onChanged: widget.onChanged);
   }
 }
 
@@ -1218,40 +1116,9 @@ class _OverviewHeroBanner extends StatelessWidget {
   static const _hostAsset =
       'linontripplanner-main/assets/images/capitolni.jpg';
   static const _packageAsset = 'assets/images/capitolni.jpg';
-  static const _orange = Color(0xFFFF8A1F);
-
-  static (List<double>, List<Color>) _fade(double width) {
-    final start = width < 560
-        ? 0.42
-        : width < 900
-            ? 0.36
-            : 0.34;
-    return (
-      <double>[
-        0.0,
-        start,
-        start + 0.06,
-        start + 0.12,
-        start + 0.18,
-        start + 0.26,
-        start + 0.34,
-        1.0,
-      ],
-      const <Color>[
-        _orange,
-        _orange,
-        Color(0xF2FF8A1F),
-        Color(0xB8FF8A1F),
-        Color(0x73FF7900),
-        Color(0x2EE66D00),
-        Color(0x0AE66D00),
-        Color(0x00E66D00),
-      ],
-    );
-  }
 
   Widget _capitolPhoto({int? cacheWidth}) {
-    const align = Alignment(0, 0.08);
+    const align = Alignment(0.35, 0.0);
     return Image.asset(
       _hostAsset,
       fit: BoxFit.cover,
@@ -1282,197 +1149,288 @@ class _OverviewHeroBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(18),
-        boxShadow: [
-          BoxShadow(
-            color: OptacaAdminTheme.primary.withValues(alpha: 0.28),
-            blurRadius: 24,
-            offset: const Offset(0, 10),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final compact = width < 720;
+        final height = compact ? 210.0 : 188.0;
+        final photoWidth = compact ? width * 0.52 : width * 0.56;
+        final textWidth = compact
+            ? width * 0.62
+            : (width * 0.46 > 420 ? 420.0 : width * 0.46);
+        return Container(
+          height: height,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(20),
+            boxShadow: OptacaAdminTheme.cardShadow,
           ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(18),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final width = constraints.maxWidth;
-            final textMax = width < 560
-                ? width * 0.92
-                : width < 900
-                    ? width * 0.58
-                    : width * 0.48;
-            final fade = _fade(width);
-            final imageWidth = width < 560
-                ? width * 0.58
-                : width < 900
-                    ? width * 0.60
-                    : width * 0.64;
-            final minHeight = width < 560
-                ? 152.0
-                : width < 900
-                    ? 176.0
-                    : 200.0;
-            return SizedBox(
-              height: minHeight,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  const Positioned.fill(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: OptacaAdminTheme.heroGradient,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(20),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                const DecoratedBox(
+                  decoration: BoxDecoration(gradient: OptacaAdminTheme.heroGradient),
+                ),
+                Positioned(
+                  top: 0,
+                  right: 0,
+                  bottom: 0,
+                  width: photoWidth,
+                  child: _capitolPhoto(cacheWidth: 1400),
+                ),
+                Positioned(
+                  top: 0,
+                  right: 0,
+                  bottom: 0,
+                  width: photoWidth,
+                  child: const DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.centerLeft,
+                        end: Alignment.centerRight,
+                        colors: [
+                          Color(0xFFFF7900),
+                          Color(0x99FF7900),
+                          Color(0x00FF7900),
+                        ],
                       ),
                     ),
                   ),
-                  Positioned(
-                    top: 0,
-                    right: 0,
-                    bottom: 0,
-                    width: imageWidth,
-                    child: RepaintBoundary(
-                      child: _capitolPhoto(cacheWidth: 1400),
-                    ),
-                  ),
-                  Positioned.fill(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.centerLeft,
-                          end: Alignment.centerRight,
-                          stops: fade.$1,
-                          colors: fade.$2,
+                ),
+                const CustomPaint(painter: _HeroWavePainter()),
+                Positioned(
+                  left: compact ? 18 : 28,
+                  top: 16,
+                  bottom: 14,
+                  width: textWidth,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Provincial Tourism Dashboard',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 22,
+                          fontWeight: FontWeight.w800,
+                          height: 1.15,
+                          letterSpacing: -0.3,
                         ),
                       ),
-                    ),
-                  ),
-                  Positioned.fill(
-                    child: CustomPaint(
-                      painter: _OrangeWaveOverlayPainter(
-                        color: OptacaAdminTheme.primary.withValues(alpha: 0.22),
+                      const SizedBox(height: 4),
+                      const Text(
+                        'Misamis Occidental',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
-                    ),
-                  ),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(24, 22, 24, 22),
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(maxWidth: textMax),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'Provincial Tourism Dashboard',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 26,
-                                fontWeight: FontWeight.w800,
-                                height: 1.15,
-                                letterSpacing: -0.4,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
+                      const SizedBox(height: 6),
+                      Text(
+                        'Real-time overview of tourist activities, registrations, and tourism data in Misamis Occidental.',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.92),
+                          fontSize: 12.5,
+                          height: 1.35,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.calendar_today_rounded,
+                            size: 12,
+                            color: Colors.white.withValues(alpha: 0.9),
+                          ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
                               '${_monthLabels[now.month - 1]} ${now.day}, ${now.year}',
-                              style: TextStyle(
-                                color: Colors.white.withValues(alpha: 0.92),
-                                fontSize: 13.5,
-                                height: 1.35,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
                               ),
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
-                    ),
+                    ],
                   ),
-                ],
-              ),
-            );
-          },
-        ),
-      ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }
 
-/// Soft wave shapes for the provincial banner (visual only).
-class _OrangeWaveOverlayPainter extends CustomPainter {
-  const _OrangeWaveOverlayPainter({required this.color});
-
-  final Color color;
+class _HeroWavePainter extends CustomPainter {
+  const _HeroWavePainter();
 
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint()..color = color;
-    final path = Path()
-      ..moveTo(size.width * 0.38, 0)
-      ..cubicTo(
-        size.width * 0.48,
-        size.height * 0.18,
+    final wave = Path()
+      ..moveTo(size.width * 0.28, size.height)
+      ..quadraticBezierTo(
         size.width * 0.42,
-        size.height * 0.42,
-        size.width * 0.52,
-        size.height * 0.55,
-      )
-      ..cubicTo(
-        size.width * 0.62,
-        size.height * 0.70,
-        size.width * 0.56,
-        size.height * 0.88,
-        size.width * 0.68,
-        size.height,
-      )
-      ..lineTo(size.width * 0.42, size.height)
-      ..cubicTo(
-        size.width * 0.34,
-        size.height * 0.78,
-        size.width * 0.36,
-        size.height * 0.45,
-        size.width * 0.28,
-        size.height * 0.22,
-      )
-      ..close();
-    canvas.drawPath(path, paint);
-
-    final paint2 = Paint()..color = color.withValues(alpha: 0.55);
-    final path2 = Path()
-      ..moveTo(size.width * 0.50, 0)
-      ..cubicTo(
+        size.height * 0.15,
         size.width * 0.58,
-        size.height * 0.25,
-        size.width * 0.54,
         size.height * 0.55,
-        size.width * 0.64,
-        size.height * 0.72,
       )
-      ..cubicTo(
-        size.width * 0.72,
-        size.height * 0.86,
-        size.width * 0.70,
-        size.height * 0.96,
+      ..quadraticBezierTo(
+        size.width * 0.68,
+        size.height * 0.82,
         size.width * 0.78,
         size.height,
       )
-      ..lineTo(size.width * 0.55, size.height)
-      ..cubicTo(
-        size.width * 0.48,
-        size.height * 0.80,
-        size.width * 0.48,
-        size.height * 0.40,
-        size.width * 0.42,
-        0,
+      ..close();
+    canvas.drawPath(wave, Paint()..color = const Color(0x66FFB15A));
+    final wave2 = Path()
+      ..moveTo(size.width * 0.34, size.height)
+      ..quadraticBezierTo(
+        size.width * 0.50,
+        size.height * 0.35,
+        size.width * 0.66,
+        size.height,
       )
       ..close();
-    canvas.drawPath(path2, paint2);
+    canvas.drawPath(wave2, Paint()..color = const Color(0x99FF9F43));
   }
 
   @override
-  bool shouldRepaint(covariant _OrangeWaveOverlayPainter oldDelegate) =>
-      oldDelegate.color != color;
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _OverviewHeading extends StatelessWidget {
+  const _OverviewHeading();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Row(
+      children: [
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: OptacaAdminTheme.lightOrange,
+            borderRadius: BorderRadius.all(Radius.circular(12)),
+          ),
+          child: SizedBox(
+            width: 42,
+            height: 42,
+            child: Icon(
+              Icons.insights_rounded,
+              color: OptacaAdminTheme.primary,
+              size: 22,
+            ),
+          ),
+        ),
+        SizedBox(width: 12),
+        Text(
+          'Overview Dashboard',
+          style: TextStyle(
+            fontSize: 26,
+            fontWeight: FontWeight.w800,
+            color: OptacaAdminTheme.text,
+            letterSpacing: -0.4,
+            height: 1.1,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _HeroPalmPainter extends CustomPainter {
+  const _HeroPalmPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.22)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.6
+      ..strokeCap = StrokeCap.round;
+    final x = size.width * 0.35;
+    canvas.drawLine(Offset(x, size.height), Offset(x, size.height * 0.35), paint);
+    for (final dx in [-16.0, -7.0, 0.0, 8.0, 16.0]) {
+      canvas.drawLine(
+        Offset(x, size.height * 0.38),
+        Offset(x + dx, size.height * 0.12),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+/// Decorative palms along the bottom of the OPTACA sidebar (visual only).
+class _SidebarPalmPainter extends CustomPainter {
+  const _SidebarPalmPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final wave = Path()
+      ..moveTo(0, size.height * 0.55)
+      ..quadraticBezierTo(
+        size.width * 0.25,
+        size.height * 0.15,
+        size.width * 0.5,
+        size.height * 0.5,
+      )
+      ..quadraticBezierTo(
+        size.width * 0.75,
+        size.height * 0.85,
+        size.width,
+        size.height * 0.4,
+      )
+      ..lineTo(size.width, size.height)
+      ..lineTo(0, size.height)
+      ..close();
+    canvas.drawPath(
+      wave,
+      Paint()..color = Colors.white.withValues(alpha: 0.08),
+    );
+    final paint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.16)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.6
+      ..strokeCap = StrokeCap.round;
+
+    void palm(double x, double scale) {
+      final base = Offset(x, size.height - 8);
+      final top = Offset(x, base.dy - 46 * scale);
+      canvas.drawLine(base, top, paint);
+      for (final dx in [-18.0, -8.0, 0.0, 8.0, 18.0]) {
+        canvas.drawLine(
+          top,
+          Offset(x + dx * scale, top.dy - 16 * scale),
+          paint,
+        );
+      }
+    }
+
+    palm(size.width * 0.18, 1);
+    palm(size.width * 0.42, 0.72);
+    palm(size.width * 0.78, 0.9);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 class _OverviewTab extends StatefulWidget {
@@ -1614,16 +1572,19 @@ class _OverviewTabState extends State<_OverviewTab> {
 
         final waiting = !live.touristsReady || !live.checkInsReady;
         return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(24, 20, 24, 36),
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          const _OverviewHeading(),
+          const SizedBox(height: 14),
           _OverviewHeroBanner(now: now),
           const SizedBox(height: 18),
           const OptacaSectionHeader(
-            title: 'Key figures',
+            title: 'Key Figures',
+            icon: Icons.insights_rounded,
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 14),
           if (waiting)
             const OptacaKpiSkeletonRow()
           else
@@ -1635,18 +1596,18 @@ class _OverviewTabState extends State<_OverviewTab> {
                 _PortalStatCard(
                   title: 'Registered Tourists',
                   value: totalTourists,
-                  icon: Icons.groups_2_outlined,
+                  icon: Icons.groups_rounded,
                 ),
                 _PortalStatCard(
                   title: 'Tourists Today',
                   value: touristsToday,
                   subtitle: 'Unique (1 per person across all LGUs)',
-                  icon: Icons.qr_code_2_rounded,
+                  icon: Icons.badge_outlined,
                 ),
                 _PortalStatCard(
                   title: 'Total Check-ins',
                   value: totalCheckins,
-                  icon: Icons.touch_app_outlined,
+                  icon: Icons.fact_check_outlined,
                 ),
                 _PortalStatCard(
                   title: 'Active Tourist Spots',
@@ -1656,7 +1617,7 @@ class _OverviewTabState extends State<_OverviewTab> {
                 _PortalStatCard(
                   title: 'Upcoming Events',
                   value: upcomingEvents,
-                  icon: Icons.event_outlined,
+                  icon: Icons.calendar_month_outlined,
                 ),
               ];
               if (cols >= 5) {
@@ -1701,43 +1662,43 @@ class _OverviewTabState extends State<_OverviewTab> {
               );
             },
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 28),
           const OptacaSectionHeader(
             title: 'Arrivals and categories',
+            icon: Icons.show_chart_rounded,
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 14),
           LayoutBuilder(
             builder: (context, c) {
               final wide = c.maxWidth >= 900;
               final arrivals = _TouristArrivalsCard(monthly: monthlyVisits);
-              final categories = _TopCategoriesDonutCard();
+              final categories = _TopCategoriesDonutCard(
+                onViewAll: () => onOpen(2),
+              );
               if (wide) {
                 return Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Expanded(flex: 3, child: arrivals),
-                    const SizedBox(width: 16),
+                    const SizedBox(width: 18),
                     Expanded(flex: 2, child: categories),
                   ],
                 );
               }
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [arrivals, const SizedBox(height: 16), categories],
+                children: [arrivals, const SizedBox(height: 18), categories],
               );
             },
           ),
-          const SizedBox(height: 20),
-          const OptacaSectionHeader(
-            title: 'High rating spots',
-          ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 18),
           _HighRatingSpotsCard(),
-          const SizedBox(height: 20),
+          const SizedBox(height: 28),
           const OptacaSectionHeader(
-            title: 'Jump to a workspace',
+            title: 'Jump to a Workspace',
+            icon: Icons.grid_view_rounded,
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 14),
           LayoutBuilder(
             builder: (context, c) {
               final cols = c.maxWidth >= 1100
@@ -1827,111 +1788,109 @@ class _PortalStatCardState extends State<_PortalStatCard> {
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
         curve: Curves.easeOut,
-        transform: Matrix4.translationValues(0, _hovered ? -3 : 0, 0),
+        transform: Matrix4.translationValues(0, _hovered ? -2 : 0, 0),
+        constraints: const BoxConstraints(minHeight: 118),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: const Color(0xFFFFE0C2),
+          ),
           boxShadow: [
             BoxShadow(
-              color: OptacaAdminTheme.primary
-                  .withValues(alpha: _hovered ? 0.38 : 0.26),
+              color: const Color(0xFFFF7900)
+                  .withValues(alpha: _hovered ? 0.16 : 0.08),
               blurRadius: _hovered ? 22 : 16,
-              offset: Offset(0, _hovered ? 10 : 7),
+              offset: Offset(0, _hovered ? 8 : 4),
             ),
           ],
         ),
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(16),
-          child: DecoratedBox(
-            decoration: const BoxDecoration(
-              gradient: OptacaAdminTheme.kpiGradient,
-            ),
-            child: Stack(
-              children: [
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  height: 42,
-                  child: CustomPaint(
-                    painter: _KpiWavePainter(
-                      color: Colors.white.withValues(alpha: 0.16),
-                    ),
+          borderRadius: BorderRadius.circular(18),
+          child: Stack(
+            children: [
+              const Positioned.fill(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: OptacaAdminTheme.kpiGradient,
                   ),
                 ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 16, 16, 18),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
+              ),
+              Positioned(
+                right: -6,
+                bottom: -10,
+                width: 110,
+                height: 70,
+                child: CustomPaint(
+                  painter: _KpiWavePainter(
+                    color: const Color(0xFFFFC48A).withValues(alpha: 0.45),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 46,
+                      height: 46,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFFFFE4CC),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        widget.icon,
+                        color: OptacaAdminTheme.primary,
+                        size: 22,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Expanded(
-                            child: Text(
-                              widget.title,
+                          Text(
+                            widget.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: OptacaAdminTheme.textMuted,
+                              height: 1.2,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            OptacaAdminTheme.formatCount(widget.value),
+                            style: const TextStyle(
+                              fontSize: 28,
+                              fontWeight: FontWeight.w800,
+                              color: OptacaAdminTheme.text,
+                              height: 1,
+                              letterSpacing: -0.6,
+                            ),
+                          ),
+                          if (widget.subtitle != null) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              widget.subtitle!,
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: Colors.white.withValues(alpha: 0.94),
-                                height: 1.2,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: OptacaAdminTheme.textMuted,
+                                fontWeight: FontWeight.w500,
+                                height: 1.25,
                               ),
                             ),
-                          ),
-                          const SizedBox(width: 8),
-                          Container(
-                            width: 40,
-                            height: 40,
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(12),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.08),
-                                  blurRadius: 8,
-                                  offset: const Offset(0, 2),
-                                ),
-                              ],
-                            ),
-                            child: Icon(
-                              widget.icon,
-                              color: OptacaAdminTheme.primary,
-                              size: 20,
-                            ),
-                          ),
+                          ],
                         ],
                       ),
-                      const SizedBox(height: 14),
-                      Text(
-                        OptacaAdminTheme.formatCount(widget.value),
-                        style: const TextStyle(
-                          fontSize: 30,
-                          fontWeight: FontWeight.w800,
-                          color: Colors.white,
-                          height: 1,
-                          letterSpacing: -0.6,
-                        ),
-                      ),
-                      if (widget.subtitle != null) ...[
-                        const SizedBox(height: 6),
-                        Text(
-                          widget.subtitle!,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: Colors.white.withValues(alpha: 0.86),
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ] else
-                        const SizedBox(height: 16),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
@@ -1985,18 +1944,21 @@ class _TouristArrivalsCard extends StatelessWidget {
     if (maxVal == 0) {
       return _chartShell(
         title: 'Tourist Arrivals',
+      icon: Icons.show_chart_rounded,
         trailing: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
           decoration: BoxDecoration(
             color: OptacaAdminTheme.lightOrange,
             borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: OptacaAdminTheme.border),
+            border: Border.all(
+              color: OptacaAdminTheme.primary.withValues(alpha: 0.16),
+            ),
           ),
           child: const Text(
             'By month',
             style: TextStyle(
               fontSize: 12,
-              fontWeight: FontWeight.w600,
+              fontWeight: FontWeight.w700,
               color: OptacaAdminTheme.darkOrange,
             ),
           ),
@@ -2016,18 +1978,21 @@ class _TouristArrivalsCard extends StatelessWidget {
     final maxY = (maxVal.toDouble() * 1.25).ceilToDouble();
     return _chartShell(
       title: 'Tourist Arrivals',
+      icon: Icons.show_chart_rounded,
       trailing: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
         decoration: BoxDecoration(
           color: OptacaAdminTheme.lightOrange,
           borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: OptacaAdminTheme.border),
+          border: Border.all(
+            color: OptacaAdminTheme.primary.withValues(alpha: 0.16),
+          ),
         ),
         child: const Text(
           'By month',
           style: TextStyle(
             fontSize: 12,
-            fontWeight: FontWeight.w600,
+            fontWeight: FontWeight.w700,
             color: OptacaAdminTheme.darkOrange,
           ),
         ),
@@ -2076,7 +2041,7 @@ class _TouristArrivalsCard extends StatelessWidget {
               leftTitles: AxisTitles(
                 sideTitles: SideTitles(
                   showTitles: true,
-                  reservedSize: 28,
+                  reservedSize: 40,
                   interval: maxY > 5 ? (maxY / 5) : 1,
                   getTitlesWidget: (v, m) => Text(
                     v.toInt().toString(),
@@ -2103,16 +2068,17 @@ class _TouristArrivalsCard extends StatelessWidget {
                     .map((e) => FlSpot(e.key.toDouble(), e.value.toDouble()))
                     .toList(),
                 isCurved: true,
+                curveSmoothness: 0.28,
                 color: OptacaAdminTheme.primary,
-                barWidth: 3.2,
+                barWidth: 2.6,
                 isStrokeCapRound: true,
                 dotData: FlDotData(
                   show: true,
                   getDotPainter: (spot, percent, bar, index) =>
                       FlDotCirclePainter(
-                    radius: 3.2,
+                    radius: 3.5,
                     color: Colors.white,
-                    strokeWidth: 2,
+                    strokeWidth: 2.2,
                     strokeColor: OptacaAdminTheme.primary,
                   ),
                 ),
@@ -2122,9 +2088,9 @@ class _TouristArrivalsCard extends StatelessWidget {
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
                     colors: [
-                      OptacaAdminTheme.primary.withValues(alpha: 0.34),
-                      OptacaAdminTheme.secondary.withValues(alpha: 0.12),
-                      OptacaAdminTheme.primary.withValues(alpha: 0.02),
+                      OptacaAdminTheme.primary.withValues(alpha: 0.28),
+                      OptacaAdminTheme.primary.withValues(alpha: 0.08),
+                      OptacaAdminTheme.primary.withValues(alpha: 0.0),
                     ],
                   ),
                 ),
@@ -2144,9 +2110,10 @@ Widget _chartShell({
   required String title,
   required Widget child,
   Widget? trailing,
+  IconData icon = Icons.insights_rounded,
 }) {
   return Container(
-    padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
+    padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
     decoration: OptacaAdminTheme.analyticsCardDecoration,
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2154,12 +2121,13 @@ Widget _chartShell({
         Row(
           children: [
             Container(
-              width: 8,
-              height: 22,
+              width: 32,
+              height: 32,
               decoration: BoxDecoration(
-                color: OptacaAdminTheme.primary,
-                borderRadius: BorderRadius.circular(4),
+                color: OptacaAdminTheme.lightOrange,
+                borderRadius: BorderRadius.circular(10),
               ),
+              child: Icon(icon, size: 18, color: OptacaAdminTheme.primary),
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -2169,13 +2137,14 @@ Widget _chartShell({
                   fontSize: 16,
                   fontWeight: FontWeight.w800,
                   color: OptacaAdminTheme.text,
+                  letterSpacing: -0.2,
                 ),
               ),
             ),
             if (trailing != null) trailing,
           ],
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 18),
         child,
       ],
     ),
@@ -2183,6 +2152,10 @@ Widget _chartShell({
 }
 
 class _TopCategoriesDonutCard extends StatelessWidget {
+  const _TopCategoriesDonutCard({this.onViewAll});
+
+  final VoidCallback? onViewAll;
+
   @override
   Widget build(BuildContext context) {
     final map = <String, int>{};
@@ -2193,8 +2166,9 @@ class _TopCategoriesDonutCard extends StatelessWidget {
     if (map.isEmpty) {
       return _chartShell(
         title: 'Top Categories',
+        icon: Icons.donut_large_rounded,
         trailing: TextButton(
-          onPressed: () {},
+          onPressed: onViewAll,
           child: const Text(
             'View All',
             style: TextStyle(
@@ -2229,8 +2203,9 @@ class _TopCategoriesDonutCard extends StatelessWidget {
     final leadPct = total == 0 ? 0.0 : lead.value / total * 100;
     return _chartShell(
       title: 'Top Categories',
+      icon: Icons.donut_large_rounded,
       trailing: TextButton(
-        onPressed: () {},
+        onPressed: onViewAll,
         child: const Text(
           'View All',
           style: TextStyle(
@@ -2312,11 +2287,11 @@ class _TopCategoriesDonutCard extends StatelessWidget {
                   child: Row(
                     children: [
                       Container(
-                        width: 10,
-                        height: 10,
+                        width: 8,
+                        height: 8,
                         decoration: BoxDecoration(
                           color: colors[i % colors.length],
-                          borderRadius: BorderRadius.circular(3),
+                          shape: BoxShape.circle,
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -2324,8 +2299,8 @@ class _TopCategoriesDonutCard extends StatelessWidget {
                         child: Text(
                           top[i].key,
                           style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
                             color: OptacaAdminTheme.text,
                           ),
                           overflow: TextOverflow.ellipsis,
@@ -2334,7 +2309,7 @@ class _TopCategoriesDonutCard extends StatelessWidget {
                       Text(
                         '${(top[i].value / total * 100).toStringAsFixed(0)}%',
                         style: const TextStyle(
-                          fontSize: 13,
+                          fontSize: 12.5,
                           fontWeight: FontWeight.w700,
                           color: OptacaAdminTheme.textMuted,
                         ),
@@ -3099,24 +3074,42 @@ class _HighRatingSpotsCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(18, 16, 18, 0),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
             child: Row(
               children: [
-                Icon(Icons.star_rounded, color: OptacaAdminTheme.primary, size: 20),
-                SizedBox(width: 8),
-                Text(
-                  'Map of top-rated destinations',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                    color: OptacaAdminTheme.text,
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: OptacaAdminTheme.lightOrange,
+                    borderRadius: BorderRadius.circular(11),
+                    border: Border.all(
+                      color: OptacaAdminTheme.primary.withValues(alpha: 0.12),
+                    ),
+                  ),
+                  child: const Icon(
+                    Icons.location_on_rounded,
+                    color: OptacaAdminTheme.primary,
+                    size: 20,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Text(
+                    'Map of Top-Rated Destinations',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: OptacaAdminTheme.text,
+                      letterSpacing: -0.2,
+                    ),
                   ),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 14),
           if (sortedByRating.isEmpty)
             const Padding(
               padding: EdgeInsets.all(24),
@@ -3136,12 +3129,25 @@ class _HighRatingSpotsCard extends StatelessWidget {
                     style: TextStyle(fontSize: 14, color: OptacaAdminTheme.textMuted),
                   ),
                   const SizedBox(height: 12),
-                  SizedBox(height: 200, child: _buildMap(context, [])),
+                  ClipRRect(
+                    borderRadius: const BorderRadius.vertical(
+                      bottom: Radius.circular(18),
+                    ),
+                    child: SizedBox(height: 200, child: _buildMap(context, [])),
+                  ),
                 ],
               ),
             )
           else
-            SizedBox(height: 280, child: _buildMap(context, spotsWithLocation)),
+            ClipRRect(
+              borderRadius: const BorderRadius.vertical(
+                bottom: Radius.circular(18),
+              ),
+              child: SizedBox(
+                height: 260,
+                child: _buildMap(context, spotsWithLocation),
+              ),
+            ),
         ],
       ),
     );
@@ -3447,36 +3453,17 @@ class _FeaturedDestinationsPageHeader extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       decoration: BoxDecoration(
-        color: const Color(0xFFFFF6EC),
+        color: OptacaAdminTheme.primary,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: OptacaAdminTheme.border.withValues(alpha: 0.75),
-        ),
       ),
       child: Row(
         children: [
           Container(
-            width: 4,
-            height: 46,
-            margin: const EdgeInsets.only(right: 12),
-            decoration: BoxDecoration(
-              color: OptacaAdminTheme.primary,
-              borderRadius: BorderRadius.circular(4),
-            ),
-          ),
-          Container(
             width: 46,
             height: 46,
             decoration: BoxDecoration(
-              gradient: OptacaAdminTheme.kpiGradient,
+              color: Colors.white.withValues(alpha: 0.18),
               borderRadius: BorderRadius.circular(13),
-              boxShadow: [
-                BoxShadow(
-                  color: OptacaAdminTheme.primary.withValues(alpha: 0.25),
-                  blurRadius: 10,
-                  offset: const Offset(0, 4),
-                ),
-              ],
             ),
             child: const Icon(
               Icons.workspace_premium_rounded,
@@ -3494,7 +3481,7 @@ class _FeaturedDestinationsPageHeader extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 20,
                     fontWeight: FontWeight.w900,
-                    color: OptacaAdminTheme.text,
+                    color: Colors.white,
                     letterSpacing: -0.2,
                     height: 1.15,
                   ),
@@ -3505,7 +3492,7 @@ class _FeaturedDestinationsPageHeader extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 12.5,
                     height: 1.35,
-                    color: OptacaAdminTheme.textMuted,
+                    color: Colors.white,
                     fontWeight: FontWeight.w500,
                   ),
                 ),
@@ -4381,11 +4368,8 @@ class _TouristSpotsPageHeader extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       decoration: BoxDecoration(
-        color: const Color(0xFFFFF6EC),
+        color: OptacaAdminTheme.primary,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: OptacaAdminTheme.border.withValues(alpha: 0.75),
-        ),
       ),
       child: LayoutBuilder(
         builder: (context, c) {
@@ -4396,15 +4380,8 @@ class _TouristSpotsPageHeader extends StatelessWidget {
                 width: 46,
                 height: 46,
                 decoration: BoxDecoration(
-                  gradient: OptacaAdminTheme.kpiGradient,
+                  color: Colors.white.withValues(alpha: 0.18),
                   borderRadius: BorderRadius.circular(13),
-                  boxShadow: [
-                    BoxShadow(
-                      color: OptacaAdminTheme.primary.withValues(alpha: 0.25),
-                      blurRadius: 10,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
                 ),
                 child: const Icon(
                   Icons.landscape_rounded,
@@ -4422,7 +4399,7 @@ class _TouristSpotsPageHeader extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 20,
                         fontWeight: FontWeight.w900,
-                        color: OptacaAdminTheme.text,
+                        color: Colors.white,
                         letterSpacing: -0.2,
                         height: 1.15,
                       ),
@@ -4433,7 +4410,7 @@ class _TouristSpotsPageHeader extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 12.5,
                         height: 1.35,
-                        color: OptacaAdminTheme.textMuted,
+                        color: Colors.white,
                         fontWeight: FontWeight.w500,
                       ),
                     ),
@@ -4455,8 +4432,8 @@ class _TouristSpotsPageHeader extends StatelessWidget {
                   icon: const Icon(Icons.add, size: 20),
                   label: const Text('Add Tourist Spot'),
                   style: FilledButton.styleFrom(
-                    backgroundColor: OptacaAdminTheme.primary,
-                    foregroundColor: Colors.white,
+                    backgroundColor: Colors.white,
+                    foregroundColor: OptacaAdminTheme.primary,
                     padding: const EdgeInsets.symmetric(
                       horizontal: 14,
                       vertical: 14,
@@ -4505,10 +4482,10 @@ class _TouristSpotsHeaderArtPainter extends CustomPainter {
       ..close();
     canvas.drawPath(
       mountain,
-      Paint()..color = OptacaAdminTheme.primary.withValues(alpha: 0.18),
+      Paint()..color = Colors.white.withValues(alpha: 0.22),
     );
     final palm = Paint()
-      ..color = OptacaAdminTheme.primary.withValues(alpha: 0.55)
+      ..color = Colors.white.withValues(alpha: 0.7)
       ..strokeWidth = 2
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round;
@@ -6538,261 +6515,6 @@ class _AppUsersManagementScreenState extends State<AppUsersManagementScreen> {
   }
 }
 
-// ─── Events list ────────────────────────────────────────────────────────
-
-class _EventsListTab extends StatefulWidget {
-  final VoidCallback onChanged;
-
-  const _EventsListTab({required this.onChanged});
-
-  @override
-  State<_EventsListTab> createState() => _EventsListTabState();
-}
-
-class _EventsListTabState extends State<_EventsListTab> {
-  bool _loading = true;
-  Object? _error;
-  final Set<String> _selectedIds = {};
-  bool _deleting = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _loading = tourismEvents.isEmpty;
-    tourismEventsRevision.addListener(_onEventsChanged);
-    _load(silent: tourismEvents.isNotEmpty);
-  }
-
-  @override
-  void dispose() {
-    tourismEventsRevision.removeListener(_onEventsChanged);
-    super.dispose();
-  }
-
-  void _onEventsChanged() {
-    if (mounted) setState(() {});
-  }
-
-  Future<void> _load({bool silent = false}) async {
-    if (!silent && mounted) setState(() => _loading = true);
-    try {
-      await loadEventsFromFirestore().timeout(const Duration(seconds: 30));
-      debugPrint('Admin Events tab: ${tourismEvents.length} events loaded');
-      if (mounted) _error = null;
-    } catch (e, st) {
-      debugPrint('Events load: $e\n$st');
-      if (mounted) _error = e;
-    } finally {
-      if (mounted) {
-        _pruneSelection();
-        setState(() => _loading = false);
-      }
-    }
-  }
-
-  /// All listed events are selectable — including announcement-backed mirrors
-  /// (`announcement_*`), which delete from the announcements collection.
-  List<TourismEvent> get _selectableEvents => List<TourismEvent>.from(tourismEvents);
-
-  void _pruneSelection() {
-    final visible = {for (final event in _selectableEvents) event.id};
-    _selectedIds.removeWhere((id) => !visible.contains(id));
-  }
-
-  void _toggleSelect(TourismEvent event) {
-    if (_deleting) return;
-    setState(() {
-      if (!_selectedIds.add(event.id)) _selectedIds.remove(event.id);
-    });
-  }
-
-  void _selectAllVisible() {
-    if (_deleting) return;
-    setState(() {
-      _selectedIds
-        ..clear()
-        ..addAll(_selectableEvents.map((e) => e.id));
-    });
-  }
-
-  Future<void> _deleteSelected() async {
-    if (_deleting || _selectedIds.isEmpty) return;
-    final count = _selectedIds.length;
-    final confirmed = await confirmAdminBulkDelete(
-      context,
-      count: count,
-      nounSingular: 'event',
-      nounPlural: 'events',
-    );
-    if (!confirmed || !mounted) return;
-    final ids = Set<String>.from(_selectedIds);
-    setState(() => _deleting = true);
-    try {
-      final result = await deleteTourismEventsByIds(ids);
-      if (!mounted) return;
-      setState(() {
-        _selectedIds.removeAll(result.deletedIds);
-        _deleting = false;
-      });
-      widget.onChanged();
-      final deletedCount = result.deletedIds.length;
-      final message = result.hasFailures
-          ? '$deletedCount events deleted. ${result.failedIds.length} could not be deleted.'
-          : '$deletedCount events deleted successfully.';
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _deleting = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Failed to delete events: $e'),
-          backgroundColor: Colors.redAccent,
-        ),
-      );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_loading) {
-      return const Center(
-        child: CircularProgressIndicator(color: AppColors.primary),
-      );
-    }
-    if (_error != null && tourismEvents.isEmpty) {
-      return OptacaLoadError(
-        title: 'Events could not be loaded',
-        message: '$_error',
-        onRetry: _load,
-      );
-    }
-    final selectable = _selectableEvents;
-    final selectedCount = _selectedIds.length;
-    final allSelected =
-        selectable.isNotEmpty && selectedCount == selectable.length;
-    final selectAllTristate = selectedCount == 0
-        ? false
-        : allSelected
-            ? true
-            : null;
-    return RefreshIndicator(
-      color: AppColors.primary,
-      onRefresh: _load,
-      child: Stack(
-        children: [
-          ListView(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 80),
-            physics: const AlwaysScrollableScrollPhysics(),
-            children: [
-              TourismPlanCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    TourismPlanUi.sectionHeader(
-                      icon: Icons.event_available_rounded,
-                      title: 'Event calendar',
-                      badge: '${tourismEvents.length}',
-                    ),
-                    const SizedBox(height: 12),
-                    TourismEventsCalendar(
-                      events: tourismEvents,
-                      accentColor: AppColors.primary,
-                      titleOnly: true,
-                      initialMonth: tourismEvents.isNotEmpty
-                          ? tourismEvents.first.dateTime
-                          : null,
-                      onEventTap: (e) => openTourismEventDetail(
-                  context,
-                  e,
-                  accentColor: AppColors.primary,
-                  onEdit: () async {
-                    await openAdminEventForm(context, existing: e);
-                    await _load();
-                    widget.onChanged();
-                  },
-                  onDelete: () {
-                    _confirmDelete(context, e.title, () async {
-                      await deleteTourismEventFromFirestore(e.id);
-                      await _load();
-                      widget.onChanged();
-                    });
-                  },
-                ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Expanded(
-                    child: TourismPlanUi.sectionTitleBar(title: 'All events'),
-                  ),
-                  Flexible(
-                    child: AdminBulkSelectionBar(
-                      selectedCount: selectedCount,
-                      totalVisible: selectable.length,
-                      nounPlural: 'events',
-                      onSelectAllVisible: _selectAllVisible,
-                      onClear: () => setState(_selectedIds.clear),
-                      onDelete: _deleteSelected,
-                      deleting: _deleting,
-                      selectAllChecked: allSelected,
-                      selectAllTristate: selectAllTristate,
-                      alignEnd: true,
-                      compact: true,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              TourismEventTitlesList(
-                events: tourismEvents,
-                accentColor: AppColors.primary,
-                selectedIds: _selectedIds,
-                selectableIds: {for (final event in selectable) event.id},
-                onToggleSelect: _toggleSelect,
-                onEventTap: (e) => openTourismEventDetail(
-                  context,
-                  e,
-                  accentColor: AppColors.primary,
-                  onEdit: () async {
-                    await openAdminEventForm(context, existing: e);
-                    await _load();
-                    widget.onChanged();
-                  },
-                  onDelete: () {
-                    _confirmDelete(context, e.title, () async {
-                      await deleteTourismEventFromFirestore(e.id);
-                      await _load();
-                      widget.onChanged();
-                    });
-                  },
-                ),
-              ),
-            ],
-          ),
-          Positioned(
-            right: 16,
-            bottom: 16,
-            child: FloatingActionButton(
-              heroTag: 'eventsFab',
-              backgroundColor: AppColors.primary,
-              onPressed: () async {
-                await openAdminEventForm(context);
-                await _load();
-                widget.onChanged();
-              },
-              child: const Icon(Icons.add, color: Colors.white),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 void _confirmDelete(BuildContext context, String name, VoidCallback onConfirm) {
   showDialog(
     context: context,
@@ -7295,14 +7017,18 @@ class _AdminSpotFormPageState extends State<AdminSpotFormPage> {
   late TextEditingController _foodAndDrinksController;
   late TextEditingController _otherSouvenirsController;
   late TextEditingController _imageController;
-  static const List<String> _spotTypeOptions = [
-    'Nature',
-    'Adventure',
-    'Culture',
-    'Relaxation',
-    'Food',
+  late TextEditingController _vrLinkController;
+  late TextEditingController _dotCodeController;
+  static const List<String> _categoryOptions = [
+    'Beach',
+    'Falls',
+    'Historical',
+    'Mountain',
+    'Resort',
   ];
-  late String _type;
+  final List<String> _extraCategories = [];
+  final Set<String> _hiddenCategories = {};
+  late String _category;
   double? _latitude;
   double? _longitude;
   bool _uploadingImage = false;
@@ -7353,70 +7079,98 @@ class _AdminSpotFormPageState extends State<AdminSpotFormPage> {
     _imageController = TextEditingController(
       text: widget.existing?.imagePath ?? '',
     );
+    _vrLinkController = TextEditingController(
+      text: widget.existing?.vrLink ?? '',
+    );
+    _dotCodeController = TextEditingController(
+      text: widget.existing?.dotAttractionCode ?? '',
+    );
     _latitude = widget.existing?.latitude;
     _longitude = widget.existing?.longitude;
-    final existingType = widget.existing?.type ?? 'spot';
-    _type = existingType == 'spot'
-        ? 'Nature'
-        : existingType == 'hotel'
-        ? 'Relaxation'
-        : _spotTypeOptions.contains(existingType)
-        ? existingType
-        : 'Nature';
+    final savedCategory = widget.existing?.category.trim() ?? '';
+    _category = _categoryOptions.contains(savedCategory)
+        ? savedCategory
+        : (savedCategory.isNotEmpty ? savedCategory : 'Beach');
+    if (savedCategory.isNotEmpty &&
+        !_categoryOptions.any(
+          (item) => item.toLowerCase() == savedCategory.toLowerCase(),
+        )) {
+      _extraCategories.add(savedCategory);
+    }
+    _loadSavedCategories();
   }
 
-  Future<void> _pickImage() async {
-    final picker = ImagePicker();
-    final xFile = await picker.pickImage(source: ImageSource.gallery);
-    if (xFile == null) return;
-    final bytes = await xFile.readAsBytes();
+  Future<void> _loadSavedCategories() async {
+    final saved = await loadSpotCategoryNames();
     if (!mounted) return;
     setState(() {
-      _previewBytes = bytes;
-      _uploadingImage = true;
+      for (final name in saved) {
+        _rememberCategory(name);
+      }
+      for (final spot in allSpots) {
+        _rememberCategory(spot.category);
+      }
     });
-    try {
-      final name = _nameController.text.trim();
-      final spotSlug = touristSpotProfileStorageSlug(name.isEmpty ? 'spot' : name);
-      final folder = '$kTouristSpotProfileStorageRoot/$spotSlug';
-      final url = await uploadTourismCatalogImage(bytes, folder);
-      if (mounted) {
-        setState(() {
-          _imageController.text = url;
-          _uploadingImage = false;
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _uploadingImage = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Upload failed: $e'),
-            backgroundColor: Colors.red,
+  }
+
+  void _rememberCategory(String raw) {
+    final name = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (name.isEmpty || _hiddenCategories.contains(name.toLowerCase())) return;
+    final known = [
+      ..._categoryOptions,
+      ..._extraCategories,
+    ].any((item) => item.toLowerCase() == name.toLowerCase());
+    if (!known) _extraCategories.add(name);
+  }
+
+  Future<void> _addSpotCategory() async {
+    final known = [..._categoryOptions, ..._extraCategories];
+    final entered = await showAddCategoryDialog(
+      context,
+      hint: 'e.g. Cave, Park',
+      alreadyExists: (label) => known.any(
+        (item) => item.toLowerCase() == label.toLowerCase(),
+      ),
+    );
+    final name = entered?.trim() ?? '';
+    if (name.isEmpty || !mounted) return;
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    if (!mounted) return;
+    final saved = await saveSpotCategoryName(name);
+    if (!mounted) return;
+    setState(() {
+      _rememberCategory(name);
+      _category = [..._categoryOptions, ..._extraCategories].firstWhere(
+        (item) => item.toLowerCase() == name.toLowerCase(),
+        orElse: () => name,
+      );
+    });
+    if (!saved && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Category added for this spot. The shared list could not be updated.',
           ),
-        );
-      }
+        ),
+      );
     }
   }
 
-  Widget _buildSpotPickImagePlaceholder() {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(
-            Icons.add_photo_alternate,
-            size: 48,
-            color: AppColors.primary.withOpacity(0.6),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Tap to pick from device',
-            style: TextStyle(fontSize: 13, color: AppColors.textGrey),
-          ),
-        ],
-      ),
-    );
+  Future<void> _deleteSpotCategory(String name) async {
+    final yes = await confirmDeleteCategory(context, name);
+    if (!yes || !mounted) return;
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    if (!mounted) return;
+    setState(() {
+      _hiddenCategories.add(name.toLowerCase());
+      _extraCategories.removeWhere(
+        (item) => item.toLowerCase() == name.toLowerCase(),
+      );
+      if (_category.toLowerCase() == name.toLowerCase()) {
+        _category = _categoryOptions.first;
+      }
+    });
+    await deleteSpotCategoryName(name);
   }
 
   @override
@@ -7429,11 +7183,67 @@ class _AdminSpotFormPageState extends State<AdminSpotFormPage> {
     _foodAndDrinksController.dispose();
     _otherSouvenirsController.dispose();
     _imageController.dispose();
+    _vrLinkController.dispose();
+    _dotCodeController.dispose();
     super.dispose();
+  }
+
+  String _typeForCategory(String category) {
+    switch (category) {
+      case 'Historical':
+        return 'Culture';
+      case 'Beach':
+      case 'Resort':
+        return 'Relaxation';
+      case 'Falls':
+      case 'Mountain':
+        return 'Nature';
+      default:
+        return widget.existing?.type.trim().isNotEmpty == true
+            ? widget.existing!.type
+            : 'Nature';
+    }
+  }
+
+  Future<void> _pickImage() async {
+    if (_uploadingImage || _saving) return;
+    final picker = ImagePicker();
+    final xFile = await picker.pickImage(source: ImageSource.gallery);
+    if (xFile == null) return;
+    final bytes = await xFile.readAsBytes();
+    if (!mounted) return;
+    setState(() {
+      _previewBytes = bytes;
+      _uploadingImage = true;
+      _saveError = null;
+    });
+    try {
+      final name = _nameController.text.trim();
+      final spotSlug = touristSpotProfileStorageSlug(
+        name.isEmpty ? 'spot' : name,
+      );
+      final folder = '$kTouristSpotProfileStorageRoot/$spotSlug';
+      final url = await uploadTourismCatalogImage(bytes, folder);
+      if (!mounted) return;
+      setState(() {
+        _imageController.text = url;
+        _uploadingImage = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _uploadingImage = false;
+        _saveError = 'Image upload failed: $e';
+      });
+    }
   }
 
   Future<void> _save() async {
     if (_saving) return;
+    if (_uploadingImage) {
+      setState(() => _saveError = 'Wait for the image upload to finish.');
+      return;
+    }
     if (!_formKey.currentState!.validate()) {
       setState(() {
         _saveError = 'Please fill required fields (name and municipality).';
@@ -7466,7 +7276,7 @@ class _AdminSpotFormPageState extends State<AdminSpotFormPage> {
       location: _locationController.text.trim(),
       rating: widget.existing?.rating ?? 0.0,
       description: _descriptionController.text.trim(),
-      type: _type,
+      type: _typeForCategory(_category),
       latitude: _latitude,
       longitude: _longitude,
       walkingDistanceMinutes: walkingMinutes,
@@ -7474,7 +7284,9 @@ class _AdminSpotFormPageState extends State<AdminSpotFormPage> {
       foodAndDrinksPrice: foodAndDrinks,
       otherSouvenirsPrice: otherSouvenirs,
       firestoreDocId: widget.existing?.firestoreDocId,
-      category: widget.existing?.category ?? '',
+      category: _category,
+      vrLink: _vrLinkController.text.trim(),
+      dotAttractionCode: _dotCodeController.text.trim(),
       visitors: widget.existing?.visitors ?? 0,
       ratingCount: widget.existing?.ratingCount ?? 0,
       updatedAtMs: widget.existing?.updatedAtMs ?? 0,
@@ -7503,290 +7315,378 @@ class _AdminSpotFormPageState extends State<AdminSpotFormPage> {
     }
   }
 
-  Future<void> _openLocationPicker() async {
-    final picked = await showAdminSpotLocationPicker(
-      context,
-      latitude: _latitude,
-      longitude: _longitude,
-      municipalityName: _locationController.text.trim(),
+  Widget _spotImagePlaceholder() {
+    return const Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(
+            Icons.add_photo_alternate_outlined,
+            size: 42,
+            color: OptacaAdminTheme.primary,
+          ),
+          SizedBox(height: 8),
+          Text(
+            'Add image',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: OptacaAdminTheme.textMuted,
+            ),
+          ),
+        ],
+      ),
     );
-    if (!mounted || picked == null) return;
-    setState(() {
-      _latitude = picked.latitude;
-      _longitude = picked.longitude;
-      if (_saveError == 'Set a map location before saving.') {
-        _saveError = null;
-      }
-    });
+  }
+
+  InputDecoration _spotField(
+    String label,
+    IconData icon, {
+    String? hint,
+  }) {
+    return InputDecoration(
+      labelText: label,
+      hintText: hint,
+      labelStyle: const TextStyle(color: OptacaAdminTheme.textMuted),
+      hintStyle: TextStyle(
+        color: OptacaAdminTheme.textMuted.withValues(alpha: 0.7),
+      ),
+      prefixIcon: Icon(icon, color: OptacaAdminTheme.primary),
+      filled: true,
+      fillColor: const Color(0xFFF3F4F6),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: BorderSide.none,
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: BorderSide.none,
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final hasMapLocation = isValidSpotCoordinate(_latitude, _longitude);
-    return Scaffold(
-      backgroundColor: AppColors.background,
-      appBar: AppBar(
-        backgroundColor: AppColors.primary,
-        foregroundColor: Colors.white,
-        title: Text(
-          widget.existing != null ? 'Edit tourist spot' : 'Add tourist spot',
+    final categories = <String>[
+      ..._categoryOptions,
+      ..._extraCategories.where(
+        (item) => !_categoryOptions.any(
+          (builtIn) => builtIn.toLowerCase() == item.toLowerCase(),
         ),
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
-        child: Form(
-          key: _formKey,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TextFormField(
-                controller: _nameController,
-                decoration: const InputDecoration(labelText: 'Name'),
-                validator: (v) => v?.trim().isEmpty ?? true ? 'Required' : null,
-              ),
-              const SizedBox(height: 16),
-              DropdownButtonFormField<String>(
-                value: _type,
-                decoration: const InputDecoration(
-                  labelText: 'Type',
-                  hintText: 'Select a type',
-                ),
-                hint: const Text('Select a type'),
-                isExpanded: true,
-                items: _spotTypeOptions
-                    .map(
-                      (option) =>
-                          DropdownMenuItem(value: option, child: Text(option)),
-                    )
-                    .toList(),
-                onChanged: (v) => setState(() => _type = v ?? 'Nature'),
-                validator: (v) =>
-                    v == null || v.isEmpty ? 'Please select a type' : null,
-              ),
-              const SizedBox(height: 16),
-              DropdownButtonFormField<String?>(
-                value: _locationController.text.trim().isEmpty
-                    ? null
-                    : municipalities.any(
-                        (m) => m.name == _locationController.text.trim(),
-                      )
-                    ? _locationController.text.trim()
-                    : null,
-                decoration: const InputDecoration(
-                  labelText: 'Location (municipality)',
-                  hintText: 'Select a municipality',
-                ),
-                hint: const Text('Select a municipality'),
-                isExpanded: true,
-                items: [
-                  const DropdownMenuItem(
-                    value: null,
-                    child: Text('Select a municipality'),
-                  ),
-                  ...municipalities.map(
-                    (m) => DropdownMenuItem(value: m.name, child: Text(m.name)),
-                  ),
-                ],
-                onChanged: municipalities.isEmpty
-                    ? null
-                    : (v) => setState(() => _locationController.text = v ?? ''),
-                validator: (v) => v == null || v.toString().trim().isEmpty
-                    ? 'Please select a municipality'
-                    : null,
-              ),
-              const SizedBox(height: 16),
-              const Text(
-                'Location',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                  color: AppColors.textDark,
-                ),
-              ),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                onPressed: _openLocationPicker,
-                icon: const Icon(Icons.location_on),
-                label: const Text('Set Location on Map'),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: AppColors.primary,
-                  side: const BorderSide(color: AppColors.primary),
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                ),
-              ),
-              const SizedBox(height: 8),
-              if (hasMapLocation) ...[
-                Text(
-                  'Latitude: ${_latitude!.toStringAsFixed(4)}',
-                  style: const TextStyle(
-                    fontSize: 13,
-                    color: AppColors.textDark,
-                  ),
-                ),
-                Text(
-                  'Longitude: ${_longitude!.toStringAsFixed(4)}',
-                  style: const TextStyle(
-                    fontSize: 13,
-                    color: AppColors.textDark,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                AdminSpotLocationPreview(
-                  key: ValueKey('$_latitude,$_longitude'),
-                  latitude: _latitude!,
-                  longitude: _longitude!,
-                ),
-              ] else
-                Text(
-                  'No map location set yet.',
-                  style: TextStyle(fontSize: 12, color: AppColors.textGrey),
-                ),
-              const SizedBox(height: 16),
-              TextFormField(
-                controller: _descriptionController,
-                decoration: const InputDecoration(labelText: 'Description'),
-                maxLines: 3,
-              ),
-              const SizedBox(height: 16),
-              TextFormField(
-                controller: _walkingMinutesController,
-                decoration: const InputDecoration(
-                  labelText: 'Walking distance (minutes)',
-                  hintText: 'e.g. 15',
-                ),
-                keyboardType: TextInputType.number,
-                validator: (v) {
-                  final t = v?.trim() ?? '';
-                  if (t.isEmpty) return null;
-                  final n = int.tryParse(t);
-                  if (n == null) return 'Enter a whole number of minutes';
-                  if (n < 0) return 'Minutes cannot be negative';
-                  return null;
-                },
-              ),
-              const SizedBox(height: 16),
-              TextFormField(
-                controller: _entranceFeeController,
-                decoration: const InputDecoration(
-                  labelText: 'Entrance fee',
-                  hintText: 'e.g. 50 or Free',
-                ),
-                keyboardType: TextInputType.number,
-              ),
-              const SizedBox(height: 16),
-              TextFormField(
-                controller: _foodAndDrinksController,
-                decoration: const InputDecoration(
-                  labelText: 'Food and drinks price',
-                  hintText: 'e.g. 100',
-                ),
-                keyboardType: TextInputType.number,
-              ),
-              const SizedBox(height: 16),
-              TextFormField(
-                controller: _otherSouvenirsController,
-                decoration: const InputDecoration(
-                  labelText: 'Other souvenirs price',
-                  hintText: 'e.g. 50',
-                ),
-                keyboardType: TextInputType.number,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Price range is set automatically from entrance + food & drinks + souvenirs when you save.',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: AppColors.textGrey.withValues(alpha: 0.95),
-                  height: 1.35,
-                ),
-              ),
-              const SizedBox(height: 16),
-              const Text(
-                'Profile picture',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                  color: AppColors.textDark,
-                ),
-              ),
-              const SizedBox(height: 8),
-              GestureDetector(
-                onTap: _uploadingImage ? null : _pickImage,
-                child: Container(
-                  height: 160,
-                  decoration: BoxDecoration(
-                    color: AppColors.primary.withOpacity(0.08),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: AppColors.primary.withOpacity(0.3),
+    ];
+    if (_category.isNotEmpty &&
+        !categories.any((item) => item.toLowerCase() == _category.toLowerCase())) {
+      categories.add(_category);
+    }
+    final municipalityName = _locationController.text.trim();
+    final knownMunicipality = municipalities.any(
+      (m) => m.name == municipalityName,
+    );
+    return Scaffold(
+      backgroundColor: Colors.white,
+      body: Form(
+        key: _formKey,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 18, 12, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      widget.existing != null
+                          ? 'Edit Tourist Spot'
+                          : 'Add Tourist Spot',
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                        color: OptacaAdminTheme.text,
+                      ),
                     ),
                   ),
-                  child: _uploadingImage
-                      ? const Center(child: CircularProgressIndicator())
-                      : _previewBytes != null
-                      ? ClipRRect(
-                          borderRadius: BorderRadius.circular(12),
-                          child: Image.memory(
-                            _previewBytes!,
-                            fit: BoxFit.cover,
-                            filterQuality: FilterQuality.high,
-                          ),
-                        )
-                      : _imageController.text.isNotEmpty
-                      ? ClipRRect(
-                          borderRadius: BorderRadius.circular(12),
-                          child: buildMunicipalityImage(
-                            _imageController.text,
-                            fallback: _buildSpotPickImagePlaceholder(),
-                          ),
-                        )
-                      : _buildSpotPickImagePlaceholder(),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Tap to pick image from device',
-                style: TextStyle(fontSize: 12, color: AppColors.textGrey),
-              ),
-              if (_saveError != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  _saveError!,
-                  style: TextStyle(
-                    color: Colors.red.shade700,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
+                  IconButton(
+                    tooltip: 'Close',
+                    onPressed: _saving ? null : () => Navigator.pop(context),
+                    icon: const Icon(Icons.close_rounded),
                   ),
-                ),
-              ],
-              const SizedBox(height: 24),
-              ElevatedButton(
-                onPressed: _saving ? null : _save,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.primary,
-                  disabledBackgroundColor:
-                      AppColors.primary.withValues(alpha: 0.5),
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-                child: _saving
-                    ? const SizedBox(
-                        height: 22,
-                        width: 22,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2.5,
-                          color: Colors.white,
-                        ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextFormField(
+                      controller: _nameController,
+                      decoration: _spotField('Spot Name', Icons.place_outlined),
+                      validator: (v) =>
+                          v?.trim().isEmpty ?? true ? 'Required' : null,
+                    ),
+                    const SizedBox(height: 14),
+                    DropdownButtonFormField<String>(
+                      key: ValueKey('spot-category-$_category'),
+                      initialValue: categories.any(
+                        (item) => item.toLowerCase() == _category.toLowerCase(),
                       )
-                    : const Text(
-                        'Save',
-                        style: TextStyle(color: Colors.white),
+                          ? categories.firstWhere(
+                              (item) =>
+                                  item.toLowerCase() == _category.toLowerCase(),
+                            )
+                          : categories.first,
+                      isExpanded: true,
+                      decoration: _spotField('Category', Icons.category_outlined),
+                      items: [
+                        for (final option in categories)
+                          DropdownMenuItem(value: option, child: Text(option)),
+                      ],
+                      onChanged: (value) {
+                        if (value == null) return;
+                        setState(() => _category = value);
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final name in _extraCategories)
+                            InputChip(
+                              label: Text(name),
+                              selected:
+                                  _category.toLowerCase() == name.toLowerCase(),
+                              selectedColor: OptacaAdminTheme.primary,
+                              labelStyle: TextStyle(
+                                color: _category.toLowerCase() ==
+                                        name.toLowerCase()
+                                    ? Colors.white
+                                    : OptacaAdminTheme.text,
+                                fontWeight: FontWeight.w600,
+                              ),
+                              deleteIconColor: _category.toLowerCase() ==
+                                      name.toLowerCase()
+                                  ? Colors.white
+                                  : OptacaAdminTheme.textMuted,
+                              onSelected: (_) =>
+                                  setState(() => _category = name),
+                              onDeleted: _saving
+                                  ? null
+                                  : () => _deleteSpotCategory(name),
+                            ),
+                          ActionChip(
+                            avatar: const Icon(
+                              Icons.add_rounded,
+                              size: 16,
+                              color: OptacaAdminTheme.primary,
+                            ),
+                            label: const Text('Add category'),
+                            onPressed: _saving ? null : _addSpotCategory,
+                          ),
+                        ],
                       ),
+                    ),
+                    const SizedBox(height: 14),
+                    DropdownButtonFormField<String>(
+                      initialValue: knownMunicipality ||
+                              municipalityName.isNotEmpty
+                          ? municipalityName
+                          : null,
+                      isExpanded: true,
+                      decoration: _spotField(
+                        'City/Municipality',
+                        Icons.location_city_outlined,
+                      ),
+                      hint: const Text('Select a municipality'),
+                      items: [
+                        if (!knownMunicipality && municipalityName.isNotEmpty)
+                          DropdownMenuItem(
+                            value: municipalityName,
+                            child: Text(municipalityName),
+                          ),
+                        for (final municipality in municipalities)
+                          DropdownMenuItem(
+                            value: municipality.name,
+                            child: Text(municipality.name),
+                          ),
+                      ],
+                      onChanged: (value) {
+                        setState(() => _locationController.text = value ?? '');
+                      },
+                      validator: (value) =>
+                          value == null || value.trim().isEmpty
+                              ? 'Select a municipality'
+                              : null,
+                    ),
+                    const SizedBox(height: 14),
+                    TextFormField(
+                      controller: _descriptionController,
+                      maxLines: 3,
+                      decoration: _spotField(
+                        'Description',
+                        Icons.description_outlined,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    const Text(
+                      'Image (optional)',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: OptacaAdminTheme.textMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    GestureDetector(
+                      onTap: _uploadingImage || _saving ? null : _pickImage,
+                      child: Container(
+                        height: 160,
+                        clipBehavior: Clip.antiAlias,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF3F4F6),
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: _uploadingImage
+                            ? const Center(
+                                child: CircularProgressIndicator(
+                                  color: OptacaAdminTheme.primary,
+                                ),
+                              )
+                            : _previewBytes != null
+                            ? Image.memory(
+                                _previewBytes!,
+                                fit: BoxFit.cover,
+                                width: double.infinity,
+                                filterQuality: FilterQuality.high,
+                              )
+                            : _imageController.text.trim().isNotEmpty
+                            ? buildMunicipalityImage(
+                                _imageController.text.trim(),
+                                fallback: _spotImagePlaceholder(),
+                              )
+                            : _spotImagePlaceholder(),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      _imageController.text.trim().isEmpty && _previewBytes == null
+                          ? 'Tap to add an image from your device'
+                          : 'Tap to change the image',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: OptacaAdminTheme.textMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    TextFormField(
+                      controller: _vrLinkController,
+                      decoration: _spotField(
+                        'VR Tour URL (only place to set VR)',
+                        Icons.vrpano_outlined,
+                        hint: 'https://tiiny.host/? or your published tiiny.site URL',
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    TextFormField(
+                      controller: _dotCodeController,
+                      decoration: _spotField(
+                        'DOT Attraction Code (VAR 2, optional)',
+                        Icons.tag_rounded,
+                        hint: 'e.g. 202, 108, 414',
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    const Text(
+                      'Spot location (required for QR check-in)',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: OptacaAdminTheme.textMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Place the pin on the plaza grounds. Other spots: tourists must be within 50 m. Oroquieta City Plaza allows 800 m, so the flagpole, seawall, food court, and food bazaar can all check in from one pin.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        height: 1.35,
+                        color: OptacaAdminTheme.textMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    AdminInlineSpotMap(
+                      latitude: _latitude,
+                      longitude: _longitude,
+                      municipalityName: municipalityName,
+                      onChanged: (point) {
+                        setState(() {
+                          _latitude = point.latitude;
+                          _longitude = point.longitude;
+                          if (_saveError == 'Set a map location before saving.') {
+                            _saveError = null;
+                          }
+                        });
+                      },
+                    ),
+                    if (_saveError != null) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        _saveError!,
+                        style: TextStyle(
+                          color: Colors.red.shade700,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
               ),
-            ],
-          ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: _saving ? null : () => Navigator.pop(context),
+                    child: const Text(
+                      'Cancel',
+                      style: TextStyle(color: OptacaAdminTheme.textMuted),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: _saving || _uploadingImage ? null : _save,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: OptacaAdminTheme.primary,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 22,
+                        vertical: 12,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(24),
+                      ),
+                    ),
+                    child: _saving
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : Text(widget.existing != null ? 'Save' : 'Add'),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );

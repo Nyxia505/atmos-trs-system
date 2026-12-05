@@ -1,7 +1,9 @@
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
+import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 
 import '../theme/tourism_app_theme.dart';
@@ -338,6 +340,200 @@ class AdminSpotLocationPreview extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Map pin used inside the add-spot form. Tap or search to place the pin.
+class AdminInlineSpotMap extends StatefulWidget {
+  const AdminInlineSpotMap({
+    super.key,
+    required this.latitude,
+    required this.longitude,
+    required this.onChanged,
+    this.municipalityName,
+  });
+
+  final double? latitude;
+  final double? longitude;
+  final ValueChanged<LatLng> onChanged;
+  final String? municipalityName;
+
+  @override
+  State<AdminInlineSpotMap> createState() => _AdminInlineSpotMapState();
+}
+
+class _AdminInlineSpotMapState extends State<AdminInlineSpotMap> {
+  final MapController _controller = MapController();
+  final _search = TextEditingController();
+  bool _searching = false;
+  String? _searchNote;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _search.dispose();
+    super.dispose();
+  }
+
+  LatLng get _center {
+    if (isValidSpotCoordinate(widget.latitude, widget.longitude)) {
+      return LatLng(widget.latitude!, widget.longitude!);
+    }
+    return initialSpotPickerCenter(municipalityName: widget.municipalityName);
+  }
+
+  @override
+  void didUpdateWidget(covariant AdminInlineSpotMap oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final municipalityChanged =
+        oldWidget.municipalityName != widget.municipalityName;
+    if (municipalityChanged &&
+        !isValidSpotCoordinate(widget.latitude, widget.longitude)) {
+      final center = initialSpotPickerCenter(
+        municipalityName: widget.municipalityName,
+      );
+      try {
+        _controller.move(center, 12);
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _searchPlace() async {
+    final query = _search.text.trim();
+    if (query.isEmpty || _searching) return;
+    setState(() {
+      _searching = true;
+      _searchNote = null;
+    });
+    try {
+      final uri = Uri.https('nominatim.openstreetmap.org', '/search', {
+        'q': '$query, Misamis Occidental, Philippines',
+        'format': 'jsonv2',
+        'limit': '1',
+      });
+      final response = await http.get(
+        uri,
+        headers: const {
+          'User-Agent': 'AtmosTRS-OPTACA/1.0 (tourist spot pin)',
+          'Accept': 'application/json',
+        },
+      );
+      if (!mounted) return;
+      if (response.statusCode != 200) {
+        setState(() => _searchNote = 'Search failed. Try again.');
+        return;
+      }
+      final decoded = jsonDecode(response.body);
+      if (decoded is! List || decoded.isEmpty) {
+        setState(() => _searchNote = 'No matching place found.');
+        return;
+      }
+      final first = decoded.first;
+      if (first is! Map) {
+        setState(() => _searchNote = 'No matching place found.');
+        return;
+      }
+      final lat = double.tryParse('${first['lat']}');
+      final lng = double.tryParse('${first['lon']}');
+      if (!isValidSpotCoordinate(lat, lng)) {
+        setState(() => _searchNote = 'No matching place found.');
+        return;
+      }
+      final point = LatLng(lat!, lng!);
+      widget.onChanged(point);
+      try {
+        _controller.move(point, 15);
+      } catch (_) {}
+      setState(() => _searchNote = null);
+    } catch (_) {
+      if (mounted) setState(() => _searchNote = 'Search failed. Try again.');
+    } finally {
+      if (mounted) setState(() => _searching = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pin = isValidSpotCoordinate(widget.latitude, widget.longitude)
+        ? LatLng(widget.latitude!, widget.longitude!)
+        : null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TextField(
+          controller: _search,
+          textInputAction: TextInputAction.search,
+          onSubmitted: (_) => _searchPlace(),
+          decoration: InputDecoration(
+            hintText: 'Search tourist spot or location...',
+            prefixIcon: _searching
+                ? const Padding(
+                    padding: EdgeInsets.all(12),
+                    child: SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  )
+                : const Icon(Icons.search, color: OptacaAdminTheme.primary),
+            filled: true,
+            fillColor: Colors.white,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(16),
+              borderSide: const BorderSide(color: Color(0xFFE5E7EB)),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(16),
+              borderSide: const BorderSide(color: Color(0xFFE5E7EB)),
+            ),
+          ),
+        ),
+        if (_searchNote != null) ...[
+          const SizedBox(height: 6),
+          Text(
+            _searchNote!,
+            style: const TextStyle(fontSize: 12, color: OptacaAdminTheme.textMuted),
+          ),
+        ],
+        const SizedBox(height: 10),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(16),
+          child: SizedBox(
+            height: 220,
+            child: FlutterMap(
+              mapController: _controller,
+              options: MapOptions(
+                initialCenter: _center,
+                initialZoom: pin == null ? 10 : 15,
+                minZoom: 7,
+                maxZoom: 18,
+                backgroundColor: const Color(0xFFE8EEF2),
+                onTap: (_, point) => widget.onChanged(point),
+              ),
+              children: [
+                osmBasemapTileLayer(),
+                if (pin != null)
+                  MarkerLayer(
+                    markers: [
+                      Marker(
+                        point: pin,
+                        width: 44,
+                        height: 52,
+                        alignment: Alignment.topCenter,
+                        child: const Icon(
+                          Icons.location_on,
+                          color: OptacaAdminTheme.primary,
+                          size: 44,
+                        ),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

@@ -9,6 +9,7 @@ import 'package:atmos_trs_system/services/fcm_background_handler.dart';
 import 'package:atmos_trs_system/config/atmos_font_preloader.dart';
 import 'package:atmos_trs_system/config/app_theme.dart';
 import 'package:atmos_trs_system/config/app_theme_controller.dart';
+import 'package:atmos_trs_system/utils/logo_utils.dart';
 import 'package:atmos_trs_system/widgets/onboarding_hero_video.dart';
 import 'package:atmos_trs_system/screens/landing_page.dart';
 import 'package:atmos_trs_system/screens/login_screen.dart';
@@ -129,14 +130,22 @@ void main() async {
   late final String initialRoute;
   if (resetLaunch) {
     await AppThemeController.instance.load();
-    await preloadAtmosBrandFonts();
+    await Future.wait<void>([
+      preloadAtmosBrandFonts(),
+      preloadAtmosBrandLogo(),
+    ]);
     initialRoute = _passwordResetRoute;
   } else if (kIsWeb) {
     await AppThemeController.instance.load();
-    await preloadAtmosBrandFonts();
+    await Future.wait<void>([
+      preloadAtmosBrandFonts(),
+      preloadAtmosBrandLogo(),
+    ]);
     initialRoute = await StartupRouteResolver.resolveQuickInitialRoute();
   } else {
-    // Mobile shows the branded splash while session restore continues.
+    // Warm brand fonts/logo during splash; splash awaits before navigating away.
+    unawaited(preloadAtmosBrandFonts());
+    unawaited(preloadAtmosBrandLogo());
     initialRoute = GuestStartupRoutes.splash;
   }
 

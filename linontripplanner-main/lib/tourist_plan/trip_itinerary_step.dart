@@ -76,6 +76,18 @@ class TripItineraryStep extends StatelessWidget {
                     },
                   ),
                 ],
+                if (wizard.algorithmInsight != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    wizard.algorithmInsight!,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      height: 1.35,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textGrey.withValues(alpha: 0.95),
+                    ),
+                  ),
+                ],
                 if (wizard.dayCapacityWarning != null) ...[
                   const SizedBox(height: 6),
                   Text(
@@ -105,7 +117,7 @@ class TripItineraryStep extends StatelessWidget {
                                     content: Text(
                                       n == 0
                                           ? 'No spots to suggest.'
-                                          : 'Suggested $n spots.',
+                                          : 'Added the most visited spots along your route.',
                                     ),
                                     backgroundColor: accent,
                                   ),
@@ -113,7 +125,7 @@ class TripItineraryStep extends StatelessWidget {
                               }
                             },
                       icon: const Icon(Icons.auto_awesome, size: 18),
-                      label: const Text('Suggest plan'),
+                      label: const Text('Suggest most visited'),
                     ),
                     TextButton(
                       onPressed: wizard.loadingDayPlan
@@ -230,7 +242,7 @@ class _DaySection extends StatelessWidget {
                   ),
                   onPressed: () => _pickDayStart(context),
                   child: Text(
-                    _fmtClock(wizard.dayStartMinutesFor(dayIndex)),
+                    _dayClockLabel(),
                     style: const TextStyle(fontWeight: FontWeight.w800),
                   ),
                 ),
@@ -265,7 +277,20 @@ class _DaySection extends StatelessWidget {
                 ],
               ),
             ),
-          if (spots.length >= TripWizardController.absoluteMaxSpotsPerDay)
+          if (_dayRunsLate())
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+              child: Text(
+                'This day runs past 6:00 PM. Start earlier or move a stop to the next day.',
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.3,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.orange.shade900,
+                ),
+              ),
+            )
+          else if (spots.length >= TripWizardController.absoluteMaxSpotsPerDay)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
               child: Text(
@@ -390,6 +415,25 @@ class _DaySection extends StatelessWidget {
       ),
     ),
   );
+
+  String _dayClockLabel() {
+    final start = wizard.dayStartMinutesFor(dayIndex);
+    final end = _dayEndMinutes();
+    if (end == null) return _fmtClock(start);
+    return '${_fmtClock(start)} – ${_fmtClock(end)}';
+  }
+
+  int? _dayEndMinutes() {
+    if (spots.isEmpty || startsSafe.length != spots.length) return null;
+    return startsSafe.last + estimatedStayMinutes(spots.last);
+  }
+
+  List<int> get startsSafe => wizard.suggestedStartMinutesForDay(dayIndex);
+
+  bool _dayRunsLate() {
+    final end = _dayEndMinutes();
+    return end != null && end > TripWizardController.dayEndMinutes;
+  }
 
   Future<void> _pickDayStart(BuildContext context) async {
     final current = wizard.dayStartMinutesFor(dayIndex);
@@ -669,6 +713,11 @@ class _ItinerarySpotCard extends StatelessWidget {
                               Icons.schedule,
                               '~${formatHoursMinutes(estimatedStayMinutes(spot))}',
                             ),
+                            if (spot.visitors > 0)
+                              _meta(
+                                Icons.groups_rounded,
+                                '${spot.visitors} visits',
+                              ),
                             if (fromPrev != null)
                               _meta(Icons.straighten, fromPrev!.distanceLabel),
                             _meta(
@@ -909,9 +958,7 @@ class _AddSpotSheetState extends State<_AddSpotSheet> {
                     child: Padding(
                       padding: const EdgeInsets.all(24),
                       child: Text(
-                        widget.dayIndex == 0
-                            ? 'No unused spots near your starting point for Day 1.'
-                            : 'No more unused spots available for this day.',
+                        'No more unused spots along this route.',
                         textAlign: TextAlign.center,
                       ),
                     ),
@@ -954,9 +1001,12 @@ class _AddSpotSheetState extends State<_AddSpotSheet> {
                             final from = widget.wizard.dayCurrentLabel(
                               widget.dayIndex,
                             );
+                            final visits = s.visitors > 0
+                                ? '${s.visitors} visits · '
+                                : '';
                             return Text(
-                              '${s.location} - ${s.rating.toStringAsFixed(1)}'
-                              '${km == null ? '' : ' - ~${km.toStringAsFixed(1)} km from $from'}',
+                              '$visits${s.location} · ${s.rating.toStringAsFixed(1)}'
+                              '${km == null ? '' : ' · ~${km.toStringAsFixed(1)} km from $from'}',
                             );
                           },
                         ),
@@ -1066,15 +1116,22 @@ class _TripSummaryCard extends StatelessWidget {
           ),
           _row('Transport', formatFarePhp(wizard.totalAssignedTransportPhp)),
           _row('Entrances', formatFarePhp(wizard.entranceFeesTotal)),
+          _row('Food', formatFarePhp(wizard.foodEstimatePhp)),
+          if (wizard.needsAccommodation)
+            _row('Accommodation', formatFarePhp(wizard.accommodationEstimatePhp)),
           const Divider(height: 16),
           _row(
-            'Estimated total',
-            formatFarePhp(
-              wizard.estimatedTotalPhp - wizard.accommodationEstimatePhp,
-            ),
+            'Estimated cost',
+            formatFarePhp(wizard.estimatedTotalPhp),
             bold: true,
           ),
           _row('Budget', formatFarePhp(wizard.budgetPhp.round())),
+          _row(
+            wizard.overBudget ? 'Over budget' : 'Within budget',
+            wizard.overBudget
+                ? formatFarePhp(wizard.estimatedTotalPhp - wizard.budgetPhp.round())
+                : formatFarePhp(wizard.budgetPhp.round() - wizard.estimatedTotalPhp),
+          ),
         ],
       ),
     );

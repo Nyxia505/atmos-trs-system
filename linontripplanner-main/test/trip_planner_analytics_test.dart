@@ -11,6 +11,7 @@ SavedTripPlan _plan({
     ['Aloran Viewpoint'],
   ],
   int tripDays = 2,
+  String status = SavedTripPlan.statusCompleted,
 }) {
   return SavedTripPlan(
     id: id,
@@ -25,6 +26,7 @@ SavedTripPlan _plan({
     budgetPhp: 0,
     estimatedTotalPhp: 0,
     daySpotNames: spots,
+    status: status,
   );
 }
 
@@ -37,6 +39,8 @@ AnalyticTripPlan _row(
     ['Aloran Viewpoint'],
   ],
   int tripDays = 2,
+  String touristId = '',
+  String status = SavedTripPlan.statusCompleted,
 }) {
   return AnalyticTripPlan(
     plan: _plan(
@@ -46,8 +50,10 @@ AnalyticTripPlan _row(
       end: end,
       spots: spots,
       tripDays: tripDays,
+      status: status,
     ),
     savedAt: savedAt,
+    touristId: touristId,
   );
 }
 
@@ -406,6 +412,43 @@ void main() {
         ],
       );
       expect(snapshot.averageDays, 3);
+    });
+
+    test('unique planners count distinct tourist ids in the period', () {
+      final window = TripTrendWindow.daily(2026, 10);
+      final snapshot = TripPlannerAnalyticsSnapshot.compute(
+        window: window,
+        plans: [
+          _row('a', DateTime(2026, 10, 1), touristId: 'u1'),
+          _row('b', DateTime(2026, 10, 2), touristId: 'u1'),
+          _row('c', DateTime(2026, 10, 3), touristId: 'u2'),
+          _row('d', DateTime(2026, 10, 4), touristId: ''),
+          _row('e', DateTime(2026, 9, 1), touristId: 'u3'),
+        ],
+      );
+      expect(snapshot.planCount, 4);
+      expect(snapshot.uniquePlannerCount, 2);
+      expect(snapshot.plansMissingTouristId, 1);
+    });
+
+    test('drafts are abandoned and finished plans stay successful', () {
+      final window = TripTrendWindow.daily(2026, 10);
+      final snapshot = TripPlannerAnalyticsSnapshot.compute(
+        window: window,
+        plans: [
+          _row('done', DateTime(2026, 10, 1), touristId: 'u1'),
+          _row(
+            'left',
+            DateTime(2026, 10, 2),
+            touristId: 'u2',
+            status: SavedTripPlan.statusDraft,
+          ),
+        ],
+      );
+      expect(snapshot.successfulCount, 1);
+      expect(snapshot.abandonedCount, 1);
+      expect(snapshot.planCount, 1);
+      expect(snapshot.uniquePlannerCount, 1);
     });
   });
 }

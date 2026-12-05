@@ -817,7 +817,13 @@ service cloud.firestore {
         && request.resource.data.nameKey.matches('^[a-z0-9_]+$')
         && request.resource.data.nameKey.size() >= 2
         && request.resource.data.createdByUid == request.auth.uid;
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if isLguStaff();
+    }
+
+    match /governor_event_types/{typeId} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isLguStaff();
     }
 
     // Tourists: own plans only. OPTACA / provincial staff: province-wide

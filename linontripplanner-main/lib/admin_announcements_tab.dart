@@ -1,15 +1,11 @@
-import 'dart:typed_data';
-
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
 
 import 'admin_event_form_page.dart';
 import 'catalog_publisher.dart';
 import 'data.dart';
 import 'event_datetime_format.dart';
 import 'firestore_loader.dart';
-import 'services/storage_image_upload.dart';
 import 'event_schedule.dart';
 import 'services/tourism_session.dart';
 import 'widgets/admin_bulk_selection_bar.dart';
@@ -45,12 +41,20 @@ List<TourismNewsFeedItem> sortGovernorEventsFeed(
   return copy;
 }
 
-String _announcementImageFolderSlug(String title) {
-  return title
-      .toLowerCase()
-      .trim()
-      .replaceAll(RegExp(r'[^a-z0-9\s]'), '')
-      .replaceAll(RegExp(r'\s+'), '_');
+TourismEvent _eventDraftFromAnnouncement(TourismAnnouncement announcement) {
+  final place = announcement.municipality.trim();
+  final type = announcement.type.trim();
+  return TourismEvent(
+    id: '',
+    title: announcement.title,
+    imagePath: announcement.imagePath,
+    venue: announcement.venue,
+    municipality: place,
+    municipalities: place.isEmpty ? const [] : [place],
+    dateTime: announcement.publishedAt,
+    eventType: type.isEmpty ? 'General' : type,
+    description: announcement.body,
+  );
 }
 
 void _confirmAnnouncementDelete(
@@ -374,10 +378,15 @@ class _AdminAnnouncementsTabState extends State<AdminAnnouncementsTab> {
                             IconButton(
                               icon: const Icon(Icons.edit_outlined, size: 22),
                               onPressed: () async {
-                                await openAdminAnnouncementForm(
+                                final saved = await openAdminEventForm(
                                   context,
-                                  existing: a,
+                                  existing: _eventDraftFromAnnouncement(a),
                                 );
+                                if (saved) {
+                                  await deleteTourismAnnouncementFromFirestore(
+                                    a.id,
+                                  );
+                                }
                                 await _load();
                                 widget.onChanged();
                               },
@@ -542,24 +551,12 @@ class _AdminAnnouncementsTabState extends State<AdminAnnouncementsTab> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              FloatingActionButton.small(
-                heroTag: 'adminAnnouncementsAddEventFab',
-                backgroundColor: AppColors.primary,
-                foregroundColor: Colors.white,
-                tooltip: 'Add event',
-                onPressed: () async {
-                  await openAdminEventForm(context);
-                  await _load();
-                  widget.onChanged();
-                },
-                child: const Icon(Icons.event, size: 22),
-              ),
-              const SizedBox(height: 12),
               FloatingActionButton(
                 heroTag: 'announcementsFab',
                 backgroundColor: AppColors.primary,
+                tooltip: 'New post',
                 onPressed: () async {
-                  await openAdminAnnouncementForm(context);
+                  await openAdminEventForm(context);
                   await _load();
                   widget.onChanged();
                 },
@@ -571,339 +568,4 @@ class _AdminAnnouncementsTabState extends State<AdminAnnouncementsTab> {
       ],
     );
   }
-}
-
-class AdminAnnouncementFormPage extends StatefulWidget {
-  final TourismAnnouncement? existing;
-
-  const AdminAnnouncementFormPage({super.key, this.existing});
-
-  @override
-  State<AdminAnnouncementFormPage> createState() =>
-      _AdminAnnouncementFormPageState();
-}
-
-class _AdminAnnouncementFormPageState extends State<AdminAnnouncementFormPage> {
-  final _formKey = GlobalKey<FormState>();
-  late TextEditingController _titleController;
-  late TextEditingController _bodyController;
-  late TextEditingController _imageController;
-  late DateTime _publishedAt;
-  bool _uploadingImage = false;
-  Uint8List? _previewBytes;
-  late final String _docId;
-  bool _saving = false;
-
-  @override
-  void initState() {
-    super.initState();
-    final existingId = widget.existing?.id.trim() ?? '';
-    _docId = existingId.isNotEmpty ? existingId : newTourismAnnouncementDocId();
-    _titleController = TextEditingController(
-      text: widget.existing?.title ?? '',
-    );
-    _bodyController = TextEditingController(
-      text: widget.existing?.body ?? '',
-    );
-    _imageController = TextEditingController(
-      text: widget.existing?.imagePath ?? '',
-    );
-    _publishedAt = widget.existing?.publishedAt ?? DateTime.now();
-  }
-
-  @override
-  void dispose() {
-    _titleController.dispose();
-    _bodyController.dispose();
-    _imageController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _pickPublishedDate() async {
-    final d = await showDatePicker(
-      context: context,
-      initialDate: _publishedAt,
-      firstDate: DateTime(2020),
-      lastDate: DateTime(2100),
-    );
-    if (d != null) {
-      setState(() {
-        _publishedAt = DateTime(
-          d.year,
-          d.month,
-          d.day,
-          _publishedAt.hour,
-          _publishedAt.minute,
-        );
-      });
-    }
-  }
-
-  Future<void> _pickPublishedTime() async {
-    final t = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay.fromDateTime(_publishedAt),
-      builder: (context, child) {
-        return MediaQuery(
-          data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: false),
-          child: child ?? const SizedBox.shrink(),
-        );
-      },
-    );
-    if (t != null) {
-      setState(() {
-        _publishedAt = DateTime(
-          _publishedAt.year,
-          _publishedAt.month,
-          _publishedAt.day,
-          t.hour,
-          t.minute,
-        );
-      });
-    }
-  }
-
-  Future<void> _pickImage() async {
-    final picker = ImagePicker();
-    final xFile = await picker.pickImage(source: ImageSource.gallery);
-    if (xFile == null) return;
-    final bytes = await xFile.readAsBytes();
-    if (!mounted) return;
-    setState(() {
-      _previewBytes = bytes;
-      _uploadingImage = true;
-    });
-    try {
-      final slug = _announcementImageFolderSlug(
-        _titleController.text.trim().isEmpty
-            ? 'announcement'
-            : _titleController.text.trim(),
-      );
-      final folder = 'announcements/$slug';
-      // File bytes → Supabase Storage; Firestore keeps only the public URL.
-      final url = await uploadTourismCatalogImage(bytes, folder);
-      if (mounted) {
-        setState(() {
-          _imageController.text = url;
-          _uploadingImage = false;
-        });
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Image uploaded to Supabase Storage.'),
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _uploadingImage = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Supabase upload failed: $e'),
-            backgroundColor: Colors.red,
-          ),
-        );
-      }
-    }
-  }
-
-  Widget _buildImagePlaceholder() {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(
-            Icons.add_photo_alternate,
-            size: 48,
-            color: AppColors.primary.withValues(alpha: 0.6),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Tap to pick from device',
-            style: TextStyle(fontSize: 13, color: AppColors.textGrey),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _save() async {
-    if (_saving) return;
-    if (!_formKey.currentState!.validate()) return;
-    _saving = true;
-    if (mounted) setState(() {});
-    final ann = TourismAnnouncement(
-      id: _docId,
-      title: _titleController.text.trim(),
-      body: _bodyController.text.trim(),
-      imagePath: _imageController.text.trim(),
-      publishedAt: _publishedAt,
-    );
-    try {
-      await upsertTourismAnnouncementToFirestore(ann);
-      await loadAnnouncementsFromFirestore();
-    } catch (e) {
-      if (mounted) {
-        setState(() => _saving = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to save: $e'),
-            backgroundColor: Colors.redAccent,
-          ),
-        );
-      }
-      return;
-    }
-    if (mounted) Navigator.pop(context, true);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColors.background,
-      appBar: AppBar(
-        backgroundColor: AppColors.primary,
-        foregroundColor: Colors.white,
-        title: Text(
-          widget.existing != null ? 'Edit announcement' : 'Add announcement',
-        ),
-      ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
-        child: Form(
-          key: _formKey,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TextFormField(
-                controller: _titleController,
-                decoration: const InputDecoration(labelText: 'Title'),
-                validator: (v) => v?.trim().isEmpty ?? true ? 'Required' : null,
-              ),
-              const SizedBox(height: 16),
-              TextFormField(
-                controller: _bodyController,
-                decoration: const InputDecoration(
-                  labelText: 'Message',
-                  alignLabelWithHint: true,
-                ),
-                minLines: 4,
-                maxLines: 10,
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: _pickPublishedDate,
-                      icon: const Icon(Icons.calendar_today_outlined, size: 18),
-                      label: Text(formatEventDateWords(_publishedAt)),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: _pickPublishedTime,
-                      icon: const Icon(Icons.schedule, size: 18),
-                      label: Text(formatEventTime12(_publishedAt)),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Published: ${formatEventDateTimeDisplay(_publishedAt)}',
-                style: TextStyle(fontSize: 13, color: AppColors.textGrey),
-              ),
-              const SizedBox(height: 16),
-              GestureDetector(
-                onTap: _uploadingImage ? null : _pickImage,
-                child: Container(
-                  height: 160,
-                  decoration: BoxDecoration(
-                    color: AppColors.primary.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: AppColors.primary.withValues(alpha: 0.3),
-                    ),
-                  ),
-                  child: _uploadingImage
-                      ? const Center(child: CircularProgressIndicator())
-                      : _previewBytes != null
-                      ? ClipRRect(
-                          borderRadius: BorderRadius.circular(12),
-                          child: SizedBox(
-                            height: 160,
-                            width: double.infinity,
-                            child: Image.memory(
-                              _previewBytes!,
-                              fit: BoxFit.cover,
-                            ),
-                          ),
-                        )
-                      : _imageController.text.isNotEmpty
-                      ? ClipRRect(
-                          borderRadius: BorderRadius.circular(12),
-                          child: buildMunicipalityImage(
-                            _imageController.text,
-                            fallback: _buildImagePlaceholder(),
-                          ),
-                        )
-                      : _buildImagePlaceholder(),
-                ),
-              ),
-              const SizedBox(height: 8),
-              TextFormField(
-                controller: _imageController,
-                decoration: const InputDecoration(
-                  labelText: 'Image URL (optional)',
-                ),
-              ),
-              const SizedBox(height: 24),
-              FilledButton(
-                onPressed: _saving ? null : _save,
-                style: FilledButton.styleFrom(
-                  backgroundColor: AppColors.primary,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                ),
-                child: _saving
-                    ? const Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          SizedBox(
-                            height: 18,
-                            width: 18,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2.5,
-                              color: Colors.white,
-                            ),
-                          ),
-                          SizedBox(width: 10),
-                          Text('Saving...'),
-                        ],
-                      )
-                    : const Text('Save announcement'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-Future<bool> openAdminAnnouncementForm(
-  BuildContext context, {
-  TourismAnnouncement? existing,
-}) async {
-  final saved = await Navigator.of(context).push<bool>(
-    MaterialPageRoute(
-      builder: (_) => AdminAnnouncementFormPage(existing: existing),
-    ),
-  );
-  if (saved == true && context.mounted) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Announcement saved successfully!')),
-    );
-  }
-  return saved == true;
 }

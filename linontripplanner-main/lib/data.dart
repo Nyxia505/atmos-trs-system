@@ -129,6 +129,12 @@ class TouristSpot {
   /// Firestore `category` (e.g. Mountain, Beach) when present.
   final String category;
 
+  /// Published VR tour URL (`vr_link`), when set.
+  final String vrLink;
+
+  /// DOT attraction code used by VAR 2.
+  final String dotAttractionCode;
+
   /// Firestore `visitors` / popularity counter when present.
   final int visitors;
 
@@ -163,6 +169,8 @@ class TouristSpot {
     this.otherSouvenirsPrice = '',
     this.firestoreDocId,
     this.category = '',
+    this.vrLink = '',
+    this.dotAttractionCode = '',
     this.visitors = 0,
     this.ratingCount = 0,
     this.updatedAtMs = 0,
@@ -184,6 +192,8 @@ class TouristSpot {
     String? otherSouvenirsPrice,
     String? firestoreDocId,
     String? category,
+    String? vrLink,
+    String? dotAttractionCode,
     int? visitors,
     int? ratingCount,
     int? updatedAtMs,
@@ -205,6 +215,8 @@ class TouristSpot {
       otherSouvenirsPrice: otherSouvenirsPrice ?? this.otherSouvenirsPrice,
       firestoreDocId: firestoreDocId ?? this.firestoreDocId,
       category: category ?? this.category,
+      vrLink: vrLink ?? this.vrLink,
+      dotAttractionCode: dotAttractionCode ?? this.dotAttractionCode,
       visitors: visitors ?? this.visitors,
       ratingCount: ratingCount ?? this.ratingCount,
       updatedAtMs: updatedAtMs ?? this.updatedAtMs,
@@ -350,6 +362,12 @@ class TouristRegistryEntry {
   /// For sorting rows (newest first when known).
   final DateTime sortKey;
 
+  /// Firestore photo URL or Storage path, when the tourist saved a profile photo.
+  final String profilePhotoPath;
+
+  /// Firebase uid used to look up `profile_photos/{uid}` when [profilePhotoPath] is empty.
+  final String profilePhotoLookupId;
+
   const TouristRegistryEntry({
     required this.docId,
     required this.name,
@@ -359,6 +377,8 @@ class TouristRegistryEntry {
     required this.timeDisplay,
     required this.visits,
     required this.sortKey,
+    this.profilePhotoPath = '',
+    this.profilePhotoLookupId = '',
   });
 
   bool matchesSearch(String query, {int? visitsOverride}) {
@@ -493,6 +513,12 @@ class TourismEvent {
   final String municipalityId;
   final String audienceScope;
   final bool isAnnouncementMirror;
+  /// When true, [dateTime] and [endsAt] are date bounds and the clock is hidden.
+  final bool allDay;
+  /// Inclusive end, including the clock when [allDay] is false.
+  final DateTime? endsAt;
+  /// Extra photos after the cover in [imagePath].
+  final List<String> galleryImagePaths;
 
   const TourismEvent({
     required this.id,
@@ -515,6 +541,9 @@ class TourismEvent {
     this.municipalityId = '',
     this.audienceScope = '',
     this.isAnnouncementMirror = false,
+    this.allDay = false,
+    this.endsAt,
+    this.galleryImagePaths = const [],
   });
 
   /// Unique location names for this one logical event.
@@ -552,6 +581,9 @@ class TourismEvent {
         'municipalityId': municipalityId,
         'audienceScope': audienceScope,
         'isAnnouncementMirror': isAnnouncementMirror,
+        'allDay': allDay,
+        'endsAt': endsAt?.toIso8601String(),
+        'galleryImagePaths': galleryImagePaths,
       };
 
   factory TourismEvent.fromJson(Map<String, dynamic> json) {
@@ -597,6 +629,14 @@ class TourismEvent {
       municipalityId: '${json['municipalityId'] ?? ''}',
       audienceScope: '${json['audienceScope'] ?? ''}',
       isAnnouncementMirror: json['isAnnouncementMirror'] == true,
+      allDay: json['allDay'] == true,
+      endsAt: parseDt(json['endsAt']),
+      galleryImagePaths: [
+        for (final item in (json['galleryImagePaths'] is List
+            ? json['galleryImagePaths'] as List
+            : const <Object?>[]))
+          if ('$item'.trim().isNotEmpty) '$item'.trim(),
+      ],
     );
   }
 }

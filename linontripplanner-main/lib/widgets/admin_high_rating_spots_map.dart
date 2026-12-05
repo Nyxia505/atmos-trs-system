@@ -86,7 +86,7 @@ class _OsmHighRatingSpotsMapState extends State<_OsmHighRatingSpotsMap> {
             message: label,
             child: const Icon(
               Icons.location_on,
-              color: Color(0xFFE65100),
+              color: Color(0xFFFF7900),
               size: 36,
               shadows: [Shadow(blurRadius: 4, color: Colors.black38)],
             ),

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import 'data.dart';
 import 'services/admin_live_collections.dart';
+import 'services/optaca_account_admin_service.dart';
 import 'services/saved_trip_store.dart';
 import 'theme/tourism_app_theme.dart';
 import 'utils/trip_planner_analytics.dart';
@@ -32,6 +33,10 @@ class _TripPlannerAnalyticsTabState extends State<TripPlannerAnalyticsTab> {
   Object? _error;
   int _seq = 0;
 
+  /// All-time registered tourist / user accounts (not period-scoped).
+  int? _registeredTouristCount;
+  bool _registeredTouristsLoading = true;
+
   TripTrendGrain _grain = TripTrendGrain.monthly;
   TripTrendWindow _window = TripTrendWindow.current(TripTrendGrain.monthly);
 
@@ -39,6 +44,30 @@ class _TripPlannerAnalyticsTabState extends State<TripPlannerAnalyticsTab> {
   void initState() {
     super.initState();
     _listen();
+    unawaited(_loadRegisteredTouristCount());
+  }
+
+  Future<void> _loadRegisteredTouristCount() async {
+    try {
+      final result = await OptacaAccountAdminService.listAccounts(
+        accountType: 'tourist',
+        page: 0,
+        pageSize: 1,
+      );
+      final total = (result.summary['total'] as num?)?.toInt();
+      if (!mounted) return;
+      setState(() {
+        _registeredTouristCount = total;
+        _registeredTouristsLoading = false;
+      });
+    } catch (error) {
+      debugPrint('TripPlannerAnalyticsTab registered tourists: $error');
+      if (!mounted) return;
+      setState(() {
+        _registeredTouristCount = null;
+        _registeredTouristsLoading = false;
+      });
+    }
   }
 
   void _listen() {
@@ -77,6 +106,7 @@ class _TripPlannerAnalyticsTabState extends State<TripPlannerAnalyticsTab> {
         AnalyticTripPlan(
           plan: SavedTripPlan.fromJson(json),
           savedAt: _parseSavedAt(raw['createdAt'] ?? json['createdAt']),
+          touristId: _touristIdOf(raw),
         ),
       );
     }
@@ -221,7 +251,36 @@ class _TripPlannerAnalyticsTabState extends State<TripPlannerAnalyticsTab> {
   }
 
   Widget _summary(TripPlannerAnalyticsSnapshot stats) {
+    final registeredValue = _registeredTouristsLoading
+        ? '…'
+        : (_registeredTouristCount == null
+            ? '—'
+            : '${_registeredTouristCount!}');
     final cards = [
+      _StatCard(
+        icon: Icons.people_alt_outlined,
+        label: 'Unique planners',
+        value: '${stats.uniquePlannerCount}',
+        subtitle: 'Distinct tourists with a saved plan in this period',
+      ),
+      _StatCard(
+        icon: Icons.badge_outlined,
+        label: 'Registered users',
+        value: registeredValue,
+        subtitle: 'Accounts registered in the application',
+      ),
+      _StatCard(
+        icon: Icons.check_circle_outline,
+        label: 'Successful itineraries',
+        value: '${stats.successfulCount}',
+        subtitle: 'Plans the tourist finished in this period',
+      ),
+      _StatCard(
+        icon: Icons.exit_to_app_rounded,
+        label: 'Abandoned itineraries',
+        value: '${stats.abandonedCount}',
+        subtitle: 'Plans generated but not finished',
+      ),
       _StatCard(
         icon: Icons.map_outlined,
         label: 'Total trip plans',
@@ -245,20 +304,36 @@ class _TripPlannerAnalyticsTabState extends State<TripPlannerAnalyticsTab> {
         value: '${stats.distinctMunicipalities}',
       ),
     ];
+    final missingNote = stats.plansMissingTouristId > 0
+        ? Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Text(
+              '${stats.plansMissingTouristId} '
+              '${stats.plansMissingTouristId == 1 ? 'plan has' : 'plans have'} '
+              'no tourist id and '
+              '${stats.plansMissingTouristId == 1 ? 'is' : 'are'} '
+              'omitted from Unique planners.',
+              style: const TextStyle(color: AppColors.textGrey, fontSize: 12),
+            ),
+          )
+        : const SizedBox.shrink();
     return LayoutBuilder(
       builder: (context, c) {
-        final cols = c.maxWidth >= 1000 ? 4 : (c.maxWidth >= 640 ? 2 : 1);
+        final cols = c.maxWidth >= 1100 ? 3 : (c.maxWidth >= 640 ? 2 : 1);
         if (cols == 1) {
           return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               for (var i = 0; i < cards.length; i++) ...[
                 if (i > 0) const SizedBox(height: 12),
                 cards[i],
               ],
+              missingNote,
             ],
           );
         }
         return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             for (var i = 0; i < cards.length; i += cols) ...[
               if (i > 0) const SizedBox(height: 12),
@@ -276,6 +351,7 @@ class _TripPlannerAnalyticsTabState extends State<TripPlannerAnalyticsTab> {
                 ],
               ),
             ],
+            missingNote,
           ],
         );
       },
@@ -963,11 +1039,8 @@ class _AnalyticsPageHeader extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       decoration: BoxDecoration(
-        color: const Color(0xFFFFF6EC),
+        color: OptacaAdminTheme.primary,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: OptacaAdminTheme.border.withValues(alpha: 0.75),
-        ),
       ),
       child: Row(
         children: [
@@ -975,15 +1048,8 @@ class _AnalyticsPageHeader extends StatelessWidget {
             width: 46,
             height: 46,
             decoration: BoxDecoration(
-              gradient: OptacaAdminTheme.kpiGradient,
+              color: Colors.white.withValues(alpha: 0.18),
               borderRadius: BorderRadius.circular(13),
-              boxShadow: [
-                BoxShadow(
-                  color: OptacaAdminTheme.primary.withValues(alpha: 0.25),
-                  blurRadius: 10,
-                  offset: const Offset(0, 4),
-                ),
-              ],
             ),
             child: const Icon(
               Icons.route_rounded,
@@ -1001,7 +1067,7 @@ class _AnalyticsPageHeader extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 20,
                     fontWeight: FontWeight.w900,
-                    color: OptacaAdminTheme.text,
+                    color: Colors.white,
                     letterSpacing: -0.2,
                     height: 1.15,
                   ),
@@ -1012,7 +1078,7 @@ class _AnalyticsPageHeader extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 12.5,
                     height: 1.35,
-                    color: OptacaAdminTheme.textMuted,
+                    color: Colors.white,
                     fontWeight: FontWeight.w500,
                   ),
                 ),
@@ -1044,10 +1110,10 @@ class _HeaderArtPainter extends CustomPainter {
       ..close();
     canvas.drawPath(
       mountain,
-      Paint()..color = OptacaAdminTheme.primary.withValues(alpha: 0.18),
+      Paint()..color = Colors.white.withValues(alpha: 0.22),
     );
     final palm = Paint()
-      ..color = OptacaAdminTheme.primary.withValues(alpha: 0.55)
+      ..color = Colors.white.withValues(alpha: 0.7)
       ..strokeWidth = 2
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round;
@@ -1356,15 +1422,18 @@ class _StatCard extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.value,
+    this.subtitle,
   });
 
   final IconData icon;
   final String label;
   final String value;
+  final String? subtitle;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    final tip = subtitle?.trim();
+    final card = Container(
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
@@ -1417,6 +1486,18 @@ class _StatCard extends StatelessWidget {
                             fontWeight: FontWeight.w600,
                           ),
                         ),
+                        if (tip != null && tip.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            tip,
+                            style: const TextStyle(
+                              color: OptacaAdminTheme.textMuted,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w500,
+                              height: 1.25,
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -1427,6 +1508,8 @@ class _StatCard extends StatelessWidget {
         ),
       ),
     );
+    if (tip == null || tip.isEmpty) return card;
+    return Tooltip(message: tip, child: card);
   }
 }
 
@@ -1476,6 +1559,20 @@ Map<String, dynamic> _normalizeTrip(Map<String, dynamic> raw, String id) {
     data['createdAt'] = created.toIso8601String();
   }
   return data;
+}
+
+String _touristIdOf(Map<String, dynamic> raw) {
+  for (final key in const [
+    'touristId',
+    'touristID',
+    'firebaseUid',
+    'uid',
+    'userId',
+  ]) {
+    final value = raw[key]?.toString().trim() ?? '';
+    if (value.isNotEmpty && value.toLowerCase() != 'null') return value;
+  }
+  return '';
 }
 
 DateTime? _parseSavedAt(dynamic raw) {

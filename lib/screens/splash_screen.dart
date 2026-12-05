@@ -58,6 +58,7 @@ class _SplashScreenState extends State<SplashScreen>
       await Future.wait<void>([
         AppThemeController.instance.load(),
         preloadAtmosBrandFonts(),
+        preloadAtmosBrandLogo(),
       ]);
       var route = await StartupRouteResolver.resolveQuickInitialRoute();
       if (route == GuestStartupRoutes.splash) {

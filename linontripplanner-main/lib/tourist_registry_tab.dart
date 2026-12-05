@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import 'data.dart';
 import 'firestore_loader.dart';
 import 'services/admin_live_collections.dart';
+import 'services/profile_photo_service.dart';
 import 'theme/tourism_app_theme.dart';
+import 'widgets/municipality_image.dart';
 import 'widgets/optaca_portal_ui.dart';
 
 /// Governor portal: live table of documents in the Firestore `tourists` collection.
@@ -16,6 +18,7 @@ class TouristRegistryTab extends StatefulWidget {
 
 class _TouristRegistryTabState extends State<TouristRegistryTab> {
   final TextEditingController _search = TextEditingController();
+  final Map<String, Future<String?>> _photoLookup = {};
 
   @override
   void dispose() {
@@ -34,7 +37,18 @@ class _TouristRegistryTabState extends State<TouristRegistryTab> {
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(e.name),
+        title: Row(
+          children: [
+            _TouristAvatar(
+              photoPath: e.profilePhotoPath,
+              lookupId: e.profilePhotoLookupId,
+              lookup: _photoFuture,
+              size: 40,
+            ),
+            const SizedBox(width: 12),
+            Expanded(child: Text(e.name)),
+          ],
+        ),
         content: SingleChildScrollView(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -229,7 +243,7 @@ class _TouristRegistryTabState extends State<TouristRegistryTab> {
                                 3: FlexColumnWidth(0.62),
                                 4: FlexColumnWidth(0.78),
                                 5: FlexColumnWidth(0.36),
-                                6: FixedColumnWidth(72),
+                                6: FixedColumnWidth(64),
                               },
                               children: [
                                 TableRow(
@@ -243,7 +257,7 @@ class _TouristRegistryTabState extends State<TouristRegistryTab> {
                                     _th('Date'),
                                     _th('Time'),
                                     _th('Visits'),
-                                    _th('Actions'),
+                                    _th('Details'),
                                   ],
                                 ),
                                   for (final e in filtered)
@@ -317,14 +331,26 @@ class _TouristRegistryTabState extends State<TouristRegistryTab> {
   }) {
     return TableRow(
       children: [
-        _td(Text(
-          e.name,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: _cellStyle.copyWith(
-            fontWeight: FontWeight.w600,
-            color: AppColors.textDark,
-          ),
+        _td(Row(
+          children: [
+            _TouristAvatar(
+              photoPath: e.profilePhotoPath,
+              lookupId: e.profilePhotoLookupId,
+              lookup: _photoFuture,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                e.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: _cellStyle.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textDark,
+                ),
+              ),
+            ),
+          ],
         )),
         _td(Text(
           e.touristId,
@@ -369,7 +395,7 @@ class _TouristRegistryTabState extends State<TouristRegistryTab> {
         _td(
           Center(
             child: Tooltip(
-              message: 'View',
+              message: 'Details',
               child: Material(
                 color: _accent.withValues(alpha: 0.12),
                 shape: const CircleBorder(),
@@ -381,9 +407,9 @@ class _TouristRegistryTabState extends State<TouristRegistryTab> {
                     displayVisits: displayVisits,
                   ),
                   child: const Padding(
-                    padding: EdgeInsets.all(5),
+                    padding: EdgeInsets.all(6),
                     child: Icon(
-                      Icons.visibility_outlined,
+                      Icons.article_outlined,
                       color: _accent,
                       size: 18,
                     ),
@@ -401,6 +427,72 @@ class _TouristRegistryTabState extends State<TouristRegistryTab> {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
       child: child,
+    );
+  }
+
+  Future<String?> _photoFuture(String lookupId) {
+    final id = lookupId.trim();
+    if (id.isEmpty) return Future.value(null);
+    return _photoLookup.putIfAbsent(
+      id,
+      () => resolveProfilePhotoUrlForLookupId(id),
+    );
+  }
+}
+
+class _TouristAvatar extends StatelessWidget {
+  const _TouristAvatar({
+    required this.photoPath,
+    required this.lookupId,
+    required this.lookup,
+    this.size = 32,
+  });
+
+  final String photoPath;
+  final String lookupId;
+  final Future<String?> Function(String lookupId) lookup;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final fallback = Container(
+      width: size,
+      height: size,
+      color: OptacaAdminTheme.lightOrange,
+      alignment: Alignment.center,
+      child: Icon(
+        Icons.person_rounded,
+        color: OptacaAdminTheme.primary,
+        size: size * 0.55,
+      ),
+    );
+    final path = photoPath.trim();
+    if (path.isNotEmpty) {
+      return ClipOval(
+        child: SizedBox(
+          width: size,
+          height: size,
+          child: buildMunicipalityImage(path, fallback: fallback),
+        ),
+      );
+    }
+    final id = lookupId.trim();
+    if (id.isEmpty) {
+      return ClipOval(child: fallback);
+    }
+    return ClipOval(
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: FutureBuilder<String?>(
+          future: lookup(id),
+          builder: (context, snap) {
+            final url = snap.data?.trim() ?? '';
+            if (url.isEmpty) return fallback;
+            return buildMunicipalityImage(url, fallback: fallback);
+          },
+        ),
+      ),
     );
   }
 }

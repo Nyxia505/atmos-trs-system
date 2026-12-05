@@ -30,6 +30,14 @@ class SavedTripPlan {
   /// Empty when the choice was not stored. Analytics must not infer it.
   final String routeType;
 
+  /// `completed` when the tourist finishes the plan. `draft` when they
+  /// generated an itinerary and left before Finish (abandoned).
+  /// Older saved plans have no status and are treated as completed.
+  final String status;
+
+  static const statusCompleted = 'completed';
+  static const statusDraft = 'draft';
+
   const SavedTripPlan({
     required this.id,
     required this.createdAt,
@@ -44,7 +52,10 @@ class SavedTripPlan {
     required this.estimatedTotalPhp,
     required this.daySpotNames,
     this.routeType = '',
+    this.status = statusCompleted,
   });
+
+  bool get isCompleted => status != statusDraft;
 
   int get spotCount =>
       daySpotNames.fold<int>(0, (sum, day) => sum + day.length);
@@ -85,6 +96,7 @@ class SavedTripPlan {
         'estimatedTotalPhp': estimatedTotalPhp,
         if (routeType == 'coastal' || routeType == 'highland')
           'routeType': routeType,
+        'status': status == statusDraft ? statusDraft : statusCompleted,
         // Firestore rejects nested arrays, so each day is a map.
         // [startsFrom] is the previous day's last spot (the trip start on day 1).
         'daySpotNames': [
@@ -122,6 +134,9 @@ class SavedTripPlan {
       estimatedTotalPhp: (json['estimatedTotalPhp'] as num?)?.toInt() ?? 0,
       daySpotNames: days,
       routeType: _storedRouteType(json),
+      status: '${json['status'] ?? ''}'.trim().toLowerCase() == statusDraft
+          ? statusDraft
+          : statusCompleted,
     );
   }
 }

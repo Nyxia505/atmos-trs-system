@@ -173,6 +173,10 @@ TouristSpot? touristSpotFromFirestoreDoc(
         '',
     firestoreDocId: docId,
     category: _str(d, 'category') ?? '',
+    vrLink: _str(d, 'vr_link') ?? _str(d, 'vrLink') ?? _str(d, 'vrTourUrl') ?? '',
+    dotAttractionCode: _str(d, 'dotAttractionCode') ??
+        _str(d, 'dot_attraction_code') ??
+        '',
     visitors: _intOrNull(d, 'visitors') ??
         _intOrNull(d, 'visitorCount') ??
         _intOrNull(d, 'visitor_count') ??
@@ -674,6 +678,9 @@ Future<void> upsertTouristSpotToFirestore(
     'rating': spot.rating.clamp(0.0, 5.0),
     'description': spot.description,
     'type': spot.type,
+    if (spot.category.trim().isNotEmpty) 'category': spot.category.trim(),
+    'vr_link': spot.vrLink.trim(),
+    'dotAttractionCode': spot.dotAttractionCode.trim(),
     if (spot.latitude != null) 'latitude': spot.latitude,
     if (spot.longitude != null) 'longitude': spot.longitude,
     'entranceFee': spot.entranceFee,
@@ -862,7 +869,37 @@ TourismEvent _tourismEventFromDoc(String id, Map<String, dynamic> d) {
         : (_str(d, 'municipalityId') ?? ''),
     audienceScope: _str(d, 'audienceScope') ?? _str(d, 'targetScope') ?? '',
     isAnnouncementMirror: isAnnouncementMirrorId(id),
+    allDay: d['allDay'] == true,
+    endsAt: _optionalEventInstant(d['endsAt']),
+    galleryImagePaths: _eventGalleryFromDoc(
+      d,
+      cover: _eventOrAnnouncementImagePathFromFirestore(d),
+    ),
   );
+}
+
+DateTime? _optionalEventInstant(Object? raw) {
+  if (raw is Timestamp) return raw.toDate();
+  if (raw is DateTime) return raw;
+  if (raw is String && raw.trim().isNotEmpty) return DateTime.tryParse(raw.trim());
+  return null;
+}
+
+List<String> _eventGalleryFromDoc(
+  Map<String, dynamic> d, {
+  required String cover,
+}) {
+  final raw = d['galleryImagePaths'] ?? d['imageUrls'];
+  if (raw is! List) return const [];
+  final coverKey = cover.trim();
+  final out = <String>[];
+  for (final item in raw) {
+    final url = '$item'.trim();
+    if (url.isEmpty || url == coverKey) continue;
+    if (out.contains(url)) continue;
+    out.add(url);
+  }
+  return out;
 }
 
 DateTime? _eventDateFromDoc(Map<String, dynamic> d) {
@@ -1163,6 +1200,13 @@ Future<void> upsertTourismEventToFirestore(TourismEvent e) async {
       'eventHour': e.dateTime.hour,
       'eventMinute': e.dateTime.minute,
       'startAt': Timestamp.fromDate(e.dateTime),
+      'allDay': e.allDay,
+      if (e.endsAt != null) 'endsAt': Timestamp.fromDate(e.endsAt!),
+      'galleryImagePaths': e.galleryImagePaths,
+      'imageUrls': [
+        if (imageUrl.isNotEmpty) imageUrl,
+        ...e.galleryImagePaths,
+      ],
       'clientSaveId': docRef.id,
       'updatedAt': FieldValue.serverTimestamp(),
       if (isNew) 'createdAt': FieldValue.serverTimestamp(),
@@ -2601,6 +2645,14 @@ TouristRegistryEntry touristRegistryEntryFromDoc(
     if (parsed != null) sortKey = parsed;
   }
 
+  final photo = profilePhotoSourceFromFirestoreMap(d);
+  var lookupId = (_str(d, 'firebaseUid') ??
+          _str(d, 'uid') ??
+          _str(d, 'userId') ??
+          '')
+      .trim();
+  if (lookupId.isEmpty) lookupId = doc.id;
+
   return TouristRegistryEntry(
     docId: doc.id,
     name: name,
@@ -2610,6 +2662,8 @@ TouristRegistryEntry touristRegistryEntryFromDoc(
     timeDisplay: timeDisplay.isEmpty ? '—' : timeDisplay,
     visits: visits,
     sortKey: sortKey,
+    profilePhotoPath: photo,
+    profilePhotoLookupId: lookupId,
   );
 }
 

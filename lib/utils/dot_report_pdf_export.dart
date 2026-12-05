@@ -233,8 +233,8 @@ Future<Uint8List> buildDotReportPdfBytes({
   final periodLine = '${_fmtDate(startDate)} – ${_fmtDate(endDate)}';
   final sections = [preview, ...additionalTables];
   final showSectionTitles = additionalTables.isNotEmpty;
-  // Portal summaries must split inside MultiPage. VAR / DAE keep the original
-  // Column-of-Tables layout when [paginateTables] is left unset.
+  // Portal summaries use softer header wrapping. Official VAR / DAE keep
+  // their column widths. Both are one Table so rows continue onto later pages.
   final splitTables = paginateTables ?? showSectionTitles;
   final isVar2 = form.reportType == DotReportType.var2VisitorRecord;
 
@@ -476,63 +476,54 @@ Future<Uint8List> buildDotReportPdfBytes({
       );
     }
 
-    return pw.Column(
+    // One table, not a column of two tables. A column never reports that it
+    // is finished, so a table taller than one page dies at TooManyPagesException.
+    return pw.Table(
+      tableWidth: pw.TableWidth.max,
+      defaultVerticalAlignment: pw.TableCellVerticalAlignment.middle,
+      columnWidths: columnWidths,
+      border: pw.TableBorder(
+        horizontalInside: pw.BorderSide(color: _kBorder, width: 0.5),
+        verticalInside: isVar2
+            ? pw.BorderSide(color: _kBorder, width: 0.5)
+            : const pw.BorderSide(color: PdfColors.white, width: 0.9),
+        bottom: pw.BorderSide(color: _kBorder, width: 0.5),
+      ),
       children: [
-        pw.Table(
-          border: const pw.TableBorder(
-            verticalInside: pw.BorderSide(color: PdfColors.white, width: 0.9),
-          ),
-          defaultVerticalAlignment: pw.TableCellVerticalAlignment.middle,
-          columnWidths: columnWidths,
+        pw.TableRow(
+          repeat: true,
+          decoration: pw.BoxDecoration(color: _kAccent),
           children: [
-            pw.TableRow(
-              decoration: pw.BoxDecoration(color: _kAccent),
-              children: [
-                for (var c = 0; c < colCount; c++)
-                  cell(
-                    table.headers[c],
-                    col: c,
-                    header: true,
-                    color: PdfColors.white,
-                  ),
-              ],
+            for (var c = 0; c < colCount; c++)
+              cell(
+                table.headers[c],
+                col: c,
+                header: true,
+                color: PdfColors.white,
+              ),
+          ],
+        ),
+        for (var i = 0; i < table.rows.length; i++)
+          pw.TableRow(
+            decoration: i.isOdd ? pw.BoxDecoration(color: _kZebra) : null,
+            children: [
+              for (final (c, v) in padRow(table.rows[i]).indexed)
+                cell(v, col: c),
+            ],
+          ),
+        if (table.footer != null)
+          pw.TableRow(
+            decoration: pw.BoxDecoration(
+              color: _kAccentSoft,
+              border: pw.Border(
+                top: pw.BorderSide(color: _kAccentLine, width: 1),
+              ),
             ),
-          ],
-        ),
-        pw.Table(
-          border: pw.TableBorder(
-            horizontalInside: pw.BorderSide(color: _kBorder, width: 0.5),
-            verticalInside: isVar2
-                ? pw.BorderSide(color: _kBorder, width: 0.5)
-                : pw.BorderSide.none,
-            bottom: pw.BorderSide(color: _kBorder, width: 0.5),
+            children: [
+              for (final (c, v) in padRow(table.footer!).indexed)
+                cell(v, col: c, bold: true),
+            ],
           ),
-          defaultVerticalAlignment: pw.TableCellVerticalAlignment.middle,
-          columnWidths: columnWidths,
-          children: [
-            for (var i = 0; i < table.rows.length; i++)
-              pw.TableRow(
-                decoration: i.isOdd ? pw.BoxDecoration(color: _kZebra) : null,
-                children: [
-                  for (final (c, v) in padRow(table.rows[i]).indexed)
-                    cell(v, col: c),
-                ],
-              ),
-            if (table.footer != null)
-              pw.TableRow(
-                decoration: pw.BoxDecoration(
-                  color: _kAccentSoft,
-                  border: pw.Border(
-                    top: pw.BorderSide(color: _kAccentLine, width: 1),
-                  ),
-                ),
-                children: [
-                  for (final (c, v) in padRow(table.footer!).indexed)
-                    cell(v, col: c, bold: true),
-                ],
-              ),
-          ],
-        ),
       ],
     );
   }
@@ -774,6 +765,9 @@ Future<Uint8List> buildDotReportPdfBytes({
 
   doc.addPage(
     pw.MultiPage(
+      // The pdf package stops a spanning table at 20 pages in debug builds.
+      // Province-wide registers may run longer; keep going until the rows end.
+      maxPages: 2000,
       pageFormat: landscape
           ? paperSize.pageFormat.landscape
           : paperSize.pageFormat,

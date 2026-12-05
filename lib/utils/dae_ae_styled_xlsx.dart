@@ -85,7 +85,7 @@ class DaeAeStyledXlsx {
       lastCol: lastCol,
       lastRow: lastDataRow.clamp(headerRow, 1 << 20),
       headerRow: headerRow,
-      landscape: isManual && preview.headers.length >= 7,
+      landscape: preview.headers.length >= 7,
     );
   }
 
@@ -357,8 +357,13 @@ class DaeAeStyledXlsx {
   static HorizontalAlign _alignFor(String header, {required bool isManual}) {
     final h = header.toLowerCase();
     if (!isManual) {
-      if (h == 'item') return HorizontalAlign.Center;
-      if (h == 'value') return HorizontalAlign.Center;
+      if (h == 'item' || h == 'value') return HorizontalAlign.Center;
+      if (_isCountHeader(header) ||
+          h.contains('occupancy') ||
+          h == 'alos' ||
+          h.contains('persons')) {
+        return HorizontalAlign.Right;
+      }
       return HorizontalAlign.Left;
     }
     if (h == 'ae') return HorizontalAlign.Left;
@@ -517,16 +522,48 @@ class DaeAeStyledXlsx {
       return;
     }
     for (var c = 0; c < headers.length; c++) {
-      final h = headers[c].toLowerCase();
-      if (h == 'item') {
-        sheet.setColumnWidth(c, 10);
-      } else if (h == 'description') {
-        sheet.setColumnWidth(c, 52);
-      } else if (h == 'value') {
-        sheet.setColumnWidth(c, 22);
-      } else {
-        sheet.setColumnWidth(c, 16);
-      }
+      sheet.setColumnWidth(c, _dae1bColumnWidth(headers[c]));
+    }
+  }
+
+  /// DAE-1B macro: hotel name and municipality stay fully visible, and the
+  /// KPI columns are wide enough for their headers.
+  static double _dae1bColumnWidth(String header) {
+    switch (header.toLowerCase()) {
+      case 'item':
+        return 10;
+      case 'description':
+        return 52;
+      case 'value':
+        return 22;
+      case 'ae':
+        return 28;
+      case 'municipality':
+        return 20;
+      case 'month':
+        return 12;
+      case 'type':
+        return 16;
+      case 'class code':
+        return 12;
+      case 'rooms':
+        return 10;
+      case 'check-ins':
+        return 12;
+      case 'guest nights':
+        return 14;
+      case 'rooms occupied':
+        return 16;
+      case 'occupancy':
+        return 12;
+      case 'alos':
+        return 10;
+      case 'persons/room':
+        return 14;
+      case 'status':
+        return 12;
+      default:
+        return 16;
     }
   }
 
@@ -583,6 +620,11 @@ class DaeAeStyledXlsx {
         _setText(sheet, r, c, preview.footer![c], style: _style(bold: true));
       }
     }
+    _applyColumnWidths(
+      sheet,
+      preview.headers,
+      isManual: form.id == 'dae1a_manual',
+    );
   }
 
   static void _mergeWrite(

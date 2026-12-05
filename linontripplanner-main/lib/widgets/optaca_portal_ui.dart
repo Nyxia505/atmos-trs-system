@@ -13,9 +13,9 @@ abstract final class OptacaPortalUi {
       borderRadius: BorderRadius.circular(radius),
       border: Border.all(
         color: selected
-            ? OptacaAdminTheme.primary.withValues(alpha: 0.45)
-            : OptacaAdminTheme.border,
-        width: selected ? 1.4 : 1.2,
+            ? OptacaAdminTheme.primary.withValues(alpha: 0.35)
+            : OptacaAdminTheme.border.withValues(alpha: 0.9),
+        width: selected ? 1.3 : 1,
       ),
       boxShadow: OptacaAdminTheme.cardShadow,
     );
@@ -56,47 +56,63 @@ class OptacaSectionHeader extends StatelessWidget {
     required this.title,
     this.caption,
     this.trailing,
+    this.icon,
   });
 
   final String title;
   final String? caption;
   final Widget? trailing;
+  final IconData? icon;
 
   @override
   Widget build(BuildContext context) {
     return Row(
-      crossAxisAlignment: CrossAxisAlignment.end,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
+        if (icon != null)
+          Container(
+            width: 28,
+            height: 28,
+            margin: const EdgeInsets.only(right: 8),
+            decoration: BoxDecoration(
+              color: OptacaAdminTheme.lightOrange,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(icon, size: 16, color: OptacaAdminTheme.primary),
+          )
+        else
+          Container(
+            width: 4,
+            height: caption == null ? 18 : 28,
+            margin: const EdgeInsets.only(right: 10),
+            decoration: BoxDecoration(
+              gradient: OptacaAdminTheme.kpiAccentGradient,
+              borderRadius: BorderRadius.circular(4),
+            ),
+          ),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: 28,
-                height: 3,
-                margin: const EdgeInsets.only(bottom: 8),
-                decoration: BoxDecoration(
-                  color: OptacaAdminTheme.primary,
-                  borderRadius: BorderRadius.circular(3),
-                ),
-              ),
               Text(
                 title,
                 style: const TextStyle(
-                  fontSize: 17,
+                  fontSize: 16.5,
                   fontWeight: FontWeight.w800,
                   color: OptacaAdminTheme.text,
                   letterSpacing: -0.2,
+                  height: 1.15,
                 ),
               ),
               if (caption != null) ...[
-                const SizedBox(height: 4),
+                const SizedBox(height: 2),
                 Text(
                   caption!,
                   style: const TextStyle(
-                    fontSize: 12.5,
-                    height: 1.35,
+                    fontSize: 12,
+                    height: 1.3,
                     color: OptacaAdminTheme.textMuted,
+                    fontWeight: FontWeight.w500,
                   ),
                 ),
               ],
@@ -157,17 +173,17 @@ class OptacaQuickLink extends StatelessWidget {
   Widget build(BuildContext context) {
     return OptacaPortalCard(
       onTap: onTap,
-      padding: const EdgeInsets.fromLTRB(16, 16, 14, 16),
+      padding: const EdgeInsets.fromLTRB(16, 15, 14, 15),
       child: Row(
         children: [
           Container(
             width: 42,
             height: 42,
-            decoration: BoxDecoration(
+            decoration: const BoxDecoration(
               color: OptacaAdminTheme.lightOrange,
-              borderRadius: BorderRadius.circular(12),
+              shape: BoxShape.circle,
             ),
-            child: Icon(icon, color: OptacaAdminTheme.primary, size: 22),
+            child: Icon(icon, color: OptacaAdminTheme.primary, size: 20),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -180,6 +196,7 @@ class OptacaQuickLink extends StatelessWidget {
                 fontSize: 13.5,
                 height: 1.25,
                 color: OptacaAdminTheme.text,
+                letterSpacing: -0.1,
               ),
             ),
           ),

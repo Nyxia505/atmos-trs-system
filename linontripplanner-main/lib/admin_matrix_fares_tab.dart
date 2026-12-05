@@ -6,6 +6,8 @@ import 'package:flutter/scheduler.dart';
 
 import 'data.dart';
 import 'firestore_loader.dart';
+import 'theme/tourism_app_theme.dart';
+import 'widgets/optaca_portal_ui.dart';
 import 'hub_spot_transport_fare_matrix.dart';
 import 'hub_spot_transport_fee.dart';
 import 'hub_spot_transport_fees_loader.dart';
@@ -35,13 +37,30 @@ class _AdminMatrixFaresTabState extends State<AdminMatrixFaresTab> {
   List<TransportationFee> _filteredInter = const [];
   List<HubSpotTransportFee> _filteredHub = const [];
 
-  static const _accent = Color(0xFFFF6B00);
-  static const _tableBorder = Color(0xFF1C1C1C);
+  static const _accent = OptacaAdminTheme.primary;
+  static const _line = Color(0xFFF0D2B8);
   static const _kTableMaxBodyHeight = 480.0;
-  static const _kRowHeight = 34.0;
-  static const _kTableRightGutter = 8.0;
-  static const _interColW = [150.0, 150.0, 72.0, 84.0, 180.0, 88.0, 80.0];
-  static const _hubColW = [140.0, 170.0, 170.0, 68.0, 68.0, 68.0, 80.0];
+  static const _kRowHeight = 44.0;
+  static const _interColW = [148.0, 148.0, 84.0, 108.0, 180.0, 96.0, 104.0];
+  static const _hubColW = [148.0, 188.0, 180.0, 76.0, 76.0, 84.0, 104.0];
+  static const _interAlign = <Alignment>[
+    Alignment.centerLeft,
+    Alignment.centerLeft,
+    Alignment.center,
+    Alignment.center,
+    Alignment.centerLeft,
+    Alignment.centerRight,
+    Alignment.center,
+  ];
+  static const _hubAlign = <Alignment>[
+    Alignment.centerLeft,
+    Alignment.centerLeft,
+    Alignment.centerLeft,
+    Alignment.center,
+    Alignment.center,
+    Alignment.center,
+    Alignment.center,
+  ];
   final Set<String> _removedHubFallbackIds = {};
   static const _cellStyle = TextStyle(
     fontSize: 12,
@@ -256,93 +275,74 @@ class _AdminMatrixFaresTabState extends State<AdminMatrixFaresTab> {
               ),
               const SizedBox(height: 12),
             ],
-            Material(
-              elevation: 2,
-              shadowColor: Colors.black26,
-              borderRadius: BorderRadius.circular(22),
-              color: Colors.white,
-              child: TextField(
-                style: const TextStyle(fontSize: 13),
-                decoration: InputDecoration(
-                  hintText: 'Search municipality, route, or spot…',
-                  hintStyle: TextStyle(
-                    color: AppColors.textGrey.withValues(alpha: 0.75),
-                    fontSize: 13,
-                  ),
-                  prefixIcon: Icon(
-                    Icons.search_rounded,
-                    size: 20,
-                    color: AppColors.textGrey.withValues(alpha: 0.85),
-                  ),
-                  border: InputBorder.none,
-                  isDense: true,
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 10,
-                  ),
-                ),
-                controller: _searchController,
-                onChanged: _onSearchChanged,
+            TextField(
+              style: const TextStyle(fontSize: 13.5),
+              decoration: OptacaPortalUi.searchDecoration(
+                hint: 'Search municipality, route, or spot…',
               ),
+              controller: _searchController,
+              onChanged: _onSearchChanged,
             ),
-            const SizedBox(height: 12),
-            _sectionHeader(
-              title: 'Transportation fees (between municipalities)',
-              count: inter.length,
+            const SizedBox(height: 14),
+            _farePanel(
+              icon: Icons.directions_bus_filled_rounded,
+              title: 'Transportation fares',
+              subtitle: 'Between municipalities',
+              countLabel: '${inter.length} routes',
               addLabel: 'Add route',
               onAdd: _savingDocId == null ? _createInterLguFee : null,
+              body: inter.isEmpty
+                  ? _emptyHint(
+                      transportationFeesByDocId.isEmpty
+                          ? 'No inter-LGU fares loaded.'
+                          : 'No routes match your search.',
+                    )
+                  : _virtualizedTable(
+                      colWidths: _interColW,
+                      alignments: _interAlign,
+                      headerLabels: const [
+                        'From',
+                        'To',
+                        'Fare',
+                        'Hub type',
+                        'Ends at',
+                        'Distance',
+                        'Actions',
+                      ],
+                      expandColumnIndex: 4,
+                      rowCount: inter.length,
+                      rowBuilder: (context, index, widths) =>
+                          _interLguListRow(inter[index], widths, index),
+                    ),
             ),
-            const SizedBox(height: 8),
-            if (inter.isEmpty)
-              _emptyHint(
-                transportationFeesByDocId.isEmpty
-                    ? 'No inter-LGU fares loaded.'
-                    : 'No routes match your search.',
-              )
-            else
-              _virtualizedTable(
-                colWidths: _interColW,
-                headerLabels: const [
-                  'From',
-                  'To',
-                  'Fare',
-                  'Hub type',
-                  'Ends at',
-                  'Distance',
-                  '',
-                ],
-                expandColumnIndex: 4,
-                rowCount: inter.length,
-                rowBuilder: (context, index, widths) =>
-                    _interLguListRow(inter[index], widths),
-              ),
-            const SizedBox(height: 20),
-            _sectionHeader(
+            const SizedBox(height: 16),
+            _farePanel(
+              icon: Icons.place_rounded,
               title: 'Hub → tourist spot',
-              count: hubToSpot.length,
+              subtitle: 'Local ride from the bus hub',
+              countLabel: '${hubToSpot.length} fares',
               addLabel: 'Add fare',
               onAdd: _savingDocId == null ? _createHubSpotFee : null,
+              body: hubToSpot.isEmpty
+                  ? _emptyHint('No hub → tourist spot fares found.')
+                  : _virtualizedTable(
+                      colWidths: _hubColW,
+                      alignments: _hubAlign,
+                      headerLabels: const [
+                        'Municipality',
+                        'Tourist spot',
+                        'Bus hub',
+                        'Min',
+                        'Max',
+                        'Fare',
+                        'Actions',
+                      ],
+                      expandColumnIndex: 2,
+                      rowCount: hubToSpot.length,
+                      rowBuilder: (context, index, widths) =>
+                          _hubSpotListRow(hubToSpot[index], widths, index),
+                    ),
             ),
-            const SizedBox(height: 8),
-            if (hubToSpot.isEmpty)
-              _emptyHint('No hub → tourist spot fares found.')
-            else
-              _virtualizedTable(
-                colWidths: _hubColW,
-                headerLabels: const [
-                  'Municipality',
-                  'Tourist spot',
-                  'Bus hub',
-                  'Min',
-                  'Max',
-                  'Fare',
-                  '',
-                ],
-                expandColumnIndex: 2,
-                rowCount: hubToSpot.length,
-                rowBuilder: (context, index, widths) =>
-                    _hubSpotListRow(hubToSpot[index], widths),
-              ),
           ],
         ),
       ),
@@ -354,8 +354,7 @@ class _AdminMatrixFaresTabState extends State<AdminMatrixFaresTab> {
     double viewportWidth,
     int expandIndex,
   ) {
-    final minTableWidth =
-        base.fold(0.0, (sum, w) => sum + w) + _kTableRightGutter;
+    final minTableWidth = base.fold(0.0, (sum, w) => sum + w);
     if (!viewportWidth.isFinite || viewportWidth <= minTableWidth) {
       return List<double>.from(base);
     }
@@ -367,10 +366,11 @@ class _AdminMatrixFaresTabState extends State<AdminMatrixFaresTab> {
   }
 
   double _tableWidthFor(List<double> colWidths) =>
-      colWidths.fold(0.0, (sum, w) => sum + w) + _kTableRightGutter;
+      colWidths.fold(0.0, (sum, w) => sum + w);
 
   Widget _virtualizedTable({
     required List<double> colWidths,
+    required List<Alignment> alignments,
     required List<String> headerLabels,
     required int expandColumnIndex,
     required int rowCount,
@@ -387,46 +387,29 @@ class _AdminMatrixFaresTabState extends State<AdminMatrixFaresTab> {
         final tableWidth = _tableWidthFor(layoutWidths);
         final needsHorizontalScroll = tableWidth > available + 0.5;
 
-        return Container(
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: _tableBorder.withValues(alpha: 0.85),
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.05),
-                blurRadius: 12,
-                offset: const Offset(0, 4),
-              ),
-            ],
-          ),
-          padding: const EdgeInsets.fromLTRB(14, 14, 14, 16),
-          child: SizedBox(
-            height: _kTableMaxBodyHeight,
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              physics: needsHorizontalScroll
-                  ? const AlwaysScrollableScrollPhysics()
-                  : const NeverScrollableScrollPhysics(),
-              child: SizedBox(
-                width: needsHorizontalScroll ? tableWidth : available,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _headerRow(headerLabels, layoutWidths),
-                    Expanded(
-                      child: ListView.builder(
-                        primary: false,
-                        itemCount: rowCount,
-                        itemExtent: _kRowHeight,
-                        itemBuilder: (context, index) =>
-                            rowBuilder(context, index, layoutWidths),
-                      ),
+        return SizedBox(
+          height: _kTableMaxBodyHeight,
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            physics: needsHorizontalScroll
+                ? const AlwaysScrollableScrollPhysics()
+                : const NeverScrollableScrollPhysics(),
+            child: SizedBox(
+              width: needsHorizontalScroll ? tableWidth : available,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _headerRow(headerLabels, layoutWidths, alignments),
+                  Expanded(
+                    child: ListView.builder(
+                      primary: false,
+                      itemCount: rowCount,
+                      itemExtent: _kRowHeight,
+                      itemBuilder: (context, index) =>
+                          rowBuilder(context, index, layoutWidths),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -435,50 +418,94 @@ class _AdminMatrixFaresTabState extends State<AdminMatrixFaresTab> {
     );
   }
 
-  Widget _headerRow(List<String> labels, List<double> widths) {
+  Widget _gridCell({
+    required int index,
+    required double width,
+    required Alignment align,
+    required Widget child,
+  }) {
     return Container(
-      height: _kRowHeight,
+      width: width,
+      alignment: align,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
       decoration: BoxDecoration(
-        color: Colors.grey.shade100,
         border: Border(
-          bottom: BorderSide(color: Colors.grey.shade300, width: 0.5),
+          left: index == 0 ? BorderSide.none : const BorderSide(color: _line),
         ),
+      ),
+      child: child,
+    );
+  }
+
+  Widget _headerRow(
+    List<String> labels,
+    List<double> widths,
+    List<Alignment> aligns,
+  ) {
+    return Container(
+      height: 42,
+      decoration: const BoxDecoration(
+        color: Color(0xFFFFF3E6),
+        border: Border(bottom: BorderSide(color: _line)),
       ),
       child: Row(
         children: [
           for (var i = 0; i < labels.length; i++)
-            SizedBox(
+            _gridCell(
+              index: i,
               width: widths[i],
-              child: _th(labels[i]),
+              align: aligns[i],
+              child: Text(
+                labels[i],
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: aligns[i] == Alignment.center
+                    ? TextAlign.center
+                    : aligns[i] == Alignment.centerRight
+                        ? TextAlign.right
+                        : TextAlign.start,
+                style: const TextStyle(
+                  fontWeight: FontWeight.w800,
+                  fontSize: 12,
+                  height: 1.1,
+                  color: OptacaAdminTheme.text,
+                ),
+              ),
             ),
-          const SizedBox(width: _kTableRightGutter),
         ],
       ),
     );
   }
 
-  Widget _dataRow(List<Widget> cells, List<double> widths) {
+  Widget _dataRow(
+    List<Widget> cells,
+    List<double> widths,
+    List<Alignment> aligns,
+    int index,
+  ) {
     return Container(
       height: _kRowHeight,
       decoration: BoxDecoration(
-        border: Border(
-          bottom: BorderSide(color: Colors.grey.shade300, width: 0.5),
-        ),
+        color: index.isOdd ? const Color(0xFFFFFBF7) : Colors.white,
+        border: index == 0
+            ? null
+            : const Border(top: BorderSide(color: _line)),
       ),
       child: Row(
         children: [
           for (var i = 0; i < cells.length; i++)
-            SizedBox(
+            _gridCell(
+              index: i,
               width: widths[i],
-              child: i == cells.length - 1 ? _tdAction(cells[i]) : _td(cells[i]),
+              align: aligns[i],
+              child: cells[i],
             ),
-          const SizedBox(width: _kTableRightGutter),
         ],
       ),
     );
   }
 
-  Widget _interLguListRow(TransportationFee f, List<double> widths) {
+  Widget _interLguListRow(TransportationFee f, List<double> widths, int index) {
     final hubKind = f.endpointType == 'terminal' ? 'Terminal' : 'Bus stop';
     final km = f.estimatedDistance > 0
         ? '~${f.estimatedDistance.toStringAsFixed(1)} km'
@@ -487,28 +514,29 @@ class _AdminMatrixFaresTabState extends State<AdminMatrixFaresTab> {
       [
         _ellipsis(
           f.fromMunicipality,
-          style: _cellStyle.copyWith(fontWeight: FontWeight.w600),
+          style: _cellStyle.copyWith(fontWeight: FontWeight.w700),
         ),
         _ellipsis(
           f.toMunicipality,
           style: _cellStyle.copyWith(
-            color: _accent,
-            fontWeight: FontWeight.w600,
+            color: OptacaAdminTheme.darkOrange,
+            fontWeight: FontWeight.w700,
           ),
         ),
-        _ellipsis(
-          formatFarePhp(f.fare),
-          style: _cellStyle.copyWith(
-            color: _accent,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        _ellipsis(hubKind),
+        _farePill(formatFarePhp(f.fare)),
+        _kindPill(hubKind),
         _ellipsis(
           f.endpointName,
-          style: _cellStyle.copyWith(color: AppColors.textGrey),
+          style: _cellStyle.copyWith(color: OptacaAdminTheme.textMuted),
         ),
-        _ellipsis(km),
+        _ellipsis(
+          km,
+          textAlign: TextAlign.right,
+          style: _cellStyle.copyWith(
+            color: OptacaAdminTheme.textMuted,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
         _rowActions(
           enabled: _savingDocId == null,
           loading: _savingDocId == f.id,
@@ -517,36 +545,40 @@ class _AdminMatrixFaresTabState extends State<AdminMatrixFaresTab> {
         ),
       ],
       widths,
+      _interAlign,
+      index,
     );
   }
 
-  Widget _hubSpotListRow(HubSpotTransportFee f, List<double> widths) {
+  Widget _hubSpotListRow(HubSpotTransportFee f, List<double> widths, int index) {
     return _dataRow(
       [
         _ellipsis(
           f.municipality,
-          style: _cellStyle.copyWith(fontWeight: FontWeight.w600),
+          style: _cellStyle.copyWith(fontWeight: FontWeight.w700),
         ),
         _ellipsis(
           f.toTouristSpotName,
           style: _cellStyle.copyWith(
-            color: _accent,
-            fontWeight: FontWeight.w600,
+            color: OptacaAdminTheme.darkOrange,
+            fontWeight: FontWeight.w700,
           ),
         ),
         _ellipsis(
           f.fromEndpointName,
-          style: _cellStyle.copyWith(color: AppColors.textGrey),
+          style: _cellStyle.copyWith(color: OptacaAdminTheme.textMuted),
         ),
-        _ellipsis(formatFarePhp(f.fareMin)),
-        _ellipsis(formatFarePhp(f.fareMax)),
         _ellipsis(
-          formatFarePhp(f.fare),
-          style: _cellStyle.copyWith(
-            color: _accent,
-            fontWeight: FontWeight.w600,
-          ),
+          formatFarePhp(f.fareMin),
+          textAlign: TextAlign.center,
+          style: _cellStyle.copyWith(color: OptacaAdminTheme.textMuted),
         ),
+        _ellipsis(
+          formatFarePhp(f.fareMax),
+          textAlign: TextAlign.center,
+          style: _cellStyle.copyWith(color: OptacaAdminTheme.textMuted),
+        ),
+        _farePill(formatFarePhp(f.fare)),
         _rowActions(
           enabled: _savingDocId == null,
           loading: _savingDocId == f.id,
@@ -555,6 +587,54 @@ class _AdminMatrixFaresTabState extends State<AdminMatrixFaresTab> {
         ),
       ],
       widths,
+      _hubAlign,
+      index,
+    );
+  }
+
+  Widget _farePill(String text) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: OptacaAdminTheme.lightOrange,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: const Color(0xFFFFD7B0)),
+      ),
+      child: Text(
+        text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(
+          fontSize: 12,
+          height: 1.1,
+          fontWeight: FontWeight.w800,
+          color: OptacaAdminTheme.darkOrange,
+        ),
+      ),
+    );
+  }
+
+  Widget _kindPill(String text) {
+    final terminal = text == 'Terminal';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: terminal ? OptacaAdminTheme.lightOrange : const Color(0xFFF3F4F6),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 11,
+          height: 1.1,
+          fontWeight: FontWeight.w700,
+          color: terminal
+              ? OptacaAdminTheme.darkOrange
+              : const Color(0xFF4B5563),
+        ),
+      ),
     );
   }
 
@@ -580,7 +660,8 @@ class _AdminMatrixFaresTabState extends State<AdminMatrixFaresTab> {
           tooltip: 'Edit',
           onPressed: enabled ? onEdit : null,
           padding: EdgeInsets.zero,
-          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+          visualDensity: VisualDensity.compact,
+          constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
           icon: Icon(
             Icons.edit_outlined,
             size: 18,
@@ -591,7 +672,8 @@ class _AdminMatrixFaresTabState extends State<AdminMatrixFaresTab> {
           tooltip: 'Delete',
           onPressed: enabled ? onDelete : null,
           padding: EdgeInsets.zero,
-          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+          visualDensity: VisualDensity.compact,
+          constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
           icon: Icon(
             Icons.delete_outline,
             size: 18,
@@ -602,28 +684,105 @@ class _AdminMatrixFaresTabState extends State<AdminMatrixFaresTab> {
     );
   }
 
-  Widget _sectionHeader({
+  Widget _farePanel({
+    required IconData icon,
     required String title,
-    required int count,
+    required String subtitle,
+    required String countLabel,
     required String addLabel,
     required VoidCallback? onAdd,
+    required Widget body,
   }) {
-    return Row(
-      children: [
-        Expanded(child: _sectionTitle(title, count: count)),
-        TextButton.icon(
-          onPressed: onAdd,
-          icon: const Icon(Icons.add_rounded, size: 18),
-          label: Text(addLabel),
-          style: TextButton.styleFrom(
-            foregroundColor: _accent,
-            textStyle: const TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
+    return Container(
+      decoration: OptacaPortalUi.card(),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+            child: Row(
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: OptacaAdminTheme.lightOrange,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(icon, size: 20, color: OptacaAdminTheme.primary),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: OptacaAdminTheme.text,
+                        ),
+                      ),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: OptacaAdminTheme.textMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: OptacaAdminTheme.lightOrange,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    countLabel,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: OptacaAdminTheme.darkOrange,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton.icon(
+                  onPressed: onAdd,
+                  icon: const Icon(Icons.add_rounded, size: 16),
+                  label: Text(addLabel),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: OptacaAdminTheme.primary,
+                    foregroundColor: Colors.white,
+                    disabledBackgroundColor:
+                        OptacaAdminTheme.primary.withValues(alpha: 0.35),
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    textStyle: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
-        ),
-      ],
+          const Divider(height: 1, thickness: 1, color: _line),
+          body,
+        ],
+      ),
     );
   }
 
@@ -1616,80 +1775,25 @@ class _AdminMatrixFaresTabState extends State<AdminMatrixFaresTab> {
     );
   }
 
-  Widget _th(String text) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      child: Text(
-        text,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: const TextStyle(
-          fontWeight: FontWeight.bold,
-          fontSize: 11.5,
-          height: 1.1,
-          color: AppColors.textDark,
-        ),
-      ),
-    );
-  }
-
-  Widget _td(Widget child) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-      child: child,
-    );
-  }
-
-  Widget _tdAction(Widget child) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 5, 10, 5),
-      child: child,
-    );
-  }
-
-  Widget _ellipsis(String text, {TextStyle? style}) {
+  Widget _ellipsis(String text, {TextStyle? style, TextAlign? textAlign}) {
     return Text(
       text,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
+      textAlign: textAlign,
       style: style ?? _cellStyle,
-    );
-  }
-
-  Widget _sectionTitle(String text, {required int count}) {
-    return Row(
-      children: [
-        Expanded(
-          child: Text(
-            text,
-            style: const TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.bold,
-              color: AppColors.textGrey,
-              letterSpacing: 0.6,
-            ),
-          ),
-        ),
-        Text(
-          '$count rows',
-          style: const TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w700,
-            color: _accent,
-          ),
-        ),
-      ],
     );
   }
 
   Widget _emptyHint(String message) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+      padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
       child: Text(
         message,
-        style: TextStyle(
+        textAlign: TextAlign.center,
+        style: const TextStyle(
           fontSize: 13,
-          color: AppColors.textGrey.withValues(alpha: 0.9),
+          color: OptacaAdminTheme.textMuted,
         ),
       ),
     );

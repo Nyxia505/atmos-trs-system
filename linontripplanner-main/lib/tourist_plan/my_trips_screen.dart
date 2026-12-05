@@ -66,7 +66,9 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final trips = SavedTripStore.instance.trips;
+    final trips = SavedTripStore.instance.trips
+        .where((trip) => trip.isCompleted)
+        .toList();
     return Scaffold(
       backgroundColor: AppColors.planPageBg,
       appBar: AppBar(

@@ -8,6 +8,7 @@ import 'package:atmos_trs_system/utils/ae_register_report_query.dart';
 import 'package:atmos_trs_system/utils/dae_ae_styled_xlsx.dart';
 import 'package:atmos_trs_system/utils/dot_report_export_service.dart';
 import 'package:atmos_trs_system/utils/dot_report_preview.dart';
+import 'package:excel/excel.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -164,6 +165,59 @@ void main() {
     expect(reportXml, contains('mergeCell ref="A1:C1"'));
 
     File('test_output/dae1b_macro_styled.xlsx').writeAsBytesSync(bytes);
+  });
+
+  test('DAE-1B multi-hotel sheet keeps names and KPI headers readable', () {
+    final form = kDotFormCatalog.firstWhere((e) => e.id == 'dae1b_macro');
+    final preview = DotReportPreviewTable(
+      headers: const [
+        'AE',
+        'Municipality',
+        'Month',
+        'Type',
+        'Class code',
+        'Rooms',
+        'Check-ins',
+        'Guest nights',
+        'Rooms occupied',
+        'Occupancy',
+        'ALOS',
+        'Persons/room',
+        'Status',
+      ],
+      rows: const [
+        [
+          'Clarin Harbor View Hotel',
+          'Sapang Dalaga',
+          '2026-10',
+          'Hotel',
+          'HTL',
+          '24',
+          '304',
+          '558',
+          '301',
+          '40.5%',
+          '1.8',
+          '1.9',
+          'Submitted',
+        ],
+      ],
+      summaryLine: 'DAE-1B · 1 AE-month register(s)',
+    );
+    final bytes = DaeAeStyledXlsx.build(
+      form: form,
+      preview: preview,
+      scopeLabel: 'Misamis Occidental (OPTACA)',
+      startDate: start,
+      endDate: end,
+    );
+    final book = Excel.decodeBytes(bytes);
+    final sheet = book[DaeAeStyledXlsx.reportSheetName];
+    expect(sheet.getColumnWidth(0), greaterThan(24));
+    expect(sheet.getColumnWidth(1), greaterThan(16));
+    expect(sheet.getColumnWidth(8), greaterThan(14));
+    final reportXml = _firstSheetXml(bytes, DaeAeStyledXlsx.reportSheetName);
+    expect(reportXml, contains('orientation="landscape"'));
   });
 
   test('exportCatalog routes DAE-1A/1B through styled Report sheet', () async {

@@ -188,61 +188,73 @@ abstract final class TourismAppTheme {
 
 /// Visual system for the OPTACA admin portal only. Does not change behavior.
 abstract final class OptacaAdminTheme {
-  static const primary = Color(0xFFFF6A00);
-  static const secondary = Color(0xFFFF8C00);
-  static const darkOrange = Color(0xFFE65100);
-  static const lightOrange = Color(0xFFFFF3E8);
-  static const background = Color(0xFFFFF9F5);
+  /// Softened orange brand — keep identity, reduce eye strain.
+  static const primary = Color(0xFFFF7900);
+  static const secondary = Color(0xFFFF9F43);
+  static const darkOrange = Color(0xFFD94A00);
+  static const lightOrange = Color(0xFFFFF0E1);
+  static const cream = Color(0xFFFAF7F4);
+  static const background = Color(0xFFFAF7F4);
   static const card = Color(0xFFFFFFFF);
-  static const text = Color(0xFF1F1F1F);
+  static const text = Color(0xFF171721);
   static const textMuted = Color(0xFF6B7280);
-  static const border = Color(0xFFFFD1AD);
+  static const border = Color(0xFFF2D5BD);
   static const success = Color(0xFF15803D);
   static const sidebarTop = Color(0xFFFF6A00);
-  static const sidebarBottom = Color(0xFFFF8C00);
+  static const sidebarBottom = Color(0xFFFF8F2A);
+  static const radiusLg = 18.0;
+  static const radiusMd = 14.0;
 
   static const sidebarGradient = LinearGradient(
     begin: Alignment.topCenter,
     end: Alignment.bottomCenter,
-    colors: [sidebarTop, sidebarBottom],
+    colors: [Color(0xFFFF5E00), sidebarTop, sidebarBottom],
+    stops: [0.0, 0.45, 1.0],
   );
 
   static const heroGradient = LinearGradient(
     begin: Alignment.centerLeft,
     end: Alignment.centerRight,
-    colors: [primary, secondary, darkOrange],
+    colors: [Color(0xFFD94A00), Color(0xFFFF7900), Color(0xFFFF9F43)],
   );
 
+  /// Soft wash for KPI accents (not a full-bleed orange card).
   static const kpiGradient = LinearGradient(
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
-    colors: [Color(0xFFFF8C00), primary, darkOrange],
+    colors: [Color(0xFFFFFBF7), Color(0xFFFFF0E1)],
+  );
+
+  static const kpiAccentGradient = LinearGradient(
+    begin: Alignment.centerLeft,
+    end: Alignment.centerRight,
+    colors: [Color(0xFFFF9A3D), primary, darkOrange],
   );
 
   static List<BoxShadow> get cardShadow => [
         BoxShadow(
-          color: primary.withValues(alpha: 0.10),
-          blurRadius: 20,
-          offset: const Offset(0, 8),
+          color: const Color(0xFF7C2D12).withValues(alpha: 0.045),
+          blurRadius: 24,
+          offset: const Offset(0, 10),
         ),
         BoxShadow(
-          color: const Color(0xFF1F1F1F).withValues(alpha: 0.04),
-          blurRadius: 10,
+          color: primary.withValues(alpha: 0.05),
+          blurRadius: 8,
           offset: const Offset(0, 2),
         ),
       ];
 
   static BoxDecoration get cardDecoration => BoxDecoration(
         color: card,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: border),
+        borderRadius: BorderRadius.circular(radiusLg),
+        border: Border.all(color: border.withValues(alpha: 0.9)),
         boxShadow: cardShadow,
       );
 
   static BoxDecoration get analyticsCardDecoration => BoxDecoration(
         color: card,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: border, width: 1.2),
+        borderRadius: BorderRadius.circular(radiusLg),
+        border: Border.all(color: border.withValues(alpha: 0.85)),
         boxShadow: cardShadow,
       );
 

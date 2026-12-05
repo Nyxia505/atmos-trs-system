@@ -128,24 +128,9 @@ class _TouristTripPlannerScreenState extends State<TouristTripPlannerScreen> {
   }
 
   Future<void> _saveAndOpenTrips() async {
-    final days = _w.spotsByDay;
-    final dayNames = [
-      for (final day in days) [for (final s in day) s.name],
-    ];
-    final trip = SavedTripPlan(
-      id: 'trip_${DateTime.now().millisecondsSinceEpoch}',
-      createdAt: DateTime.now(),
-      startName: _w.start?.name ?? '',
-      endName: _w.end?.name ?? '',
-      arrivalDate: _w.arrivalDate,
-      departureDate: _w.departureDate,
-      tripDays: _w.tripDays,
-      travelers: _w.travelers,
-      transportMode: _w.transportMode,
-      budgetPhp: _w.budgetPhp,
-      estimatedTotalPhp: _w.estimatedTotalPhp,
-      daySpotNames: dayNames,
-      routeType: _w.routeDirection?.name ?? '',
+    final trip = _w.buildSavedPlan(
+      id: _w.draftTripId ?? 'trip_${DateTime.now().millisecondsSinceEpoch}',
+      status: SavedTripPlan.statusCompleted,
     );
     await SavedTripStore.instance.save(trip);
     TripPostFinishRatingScheduler.instance.scheduleFirstSpotRating(

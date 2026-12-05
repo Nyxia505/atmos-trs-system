@@ -585,7 +585,11 @@ class TourismEventDetailPage extends StatelessWidget {
       _EventDetailRowData(
         icon: Icons.access_time_rounded,
         label: 'Time',
-        value: formatEventTime12(e.dateTime),
+        value: e.allDay
+            ? 'All day'
+            : e.endsAt == null
+                ? formatEventTime12(e.dateTime)
+                : '${formatEventTime12(e.dateTime)} – ${formatEventTime12(e.endsAt!)}',
       ),
       if (locationSummary.isNotEmpty)
         _EventDetailRowData(
@@ -704,6 +708,30 @@ class TourismEventDetailPage extends StatelessWidget {
                       ),
                     ),
                   ),
+                  if (e.galleryImagePaths.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    SizedBox(
+                      height: 88,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: e.galleryImagePaths.length,
+                        separatorBuilder: (_, _) => const SizedBox(width: 8),
+                        itemBuilder: (context, index) => ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: SizedBox(
+                            width: 88,
+                            height: 88,
+                            child: buildMunicipalityImage(
+                              e.galleryImagePaths[index],
+                              fallback: const ColoredBox(
+                                color: Color(0xFFF3F4F6),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 22),
                   TourismPlanUi.sectionTitleBar(title: 'Event details'),
                   const SizedBox(height: 10),

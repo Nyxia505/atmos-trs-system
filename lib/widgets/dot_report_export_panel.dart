@@ -1563,6 +1563,8 @@ class _DotReportExportPanelState extends State<DotReportExportPanel> {
     int previewFlex(String h) {
       final l = h.toLowerCase();
       if (l.contains('municipality') ||
+          l.contains('province') ||
+          l == 'ae' ||
           l.contains('destination') ||
           l.contains('announcement') ||
           l.contains('details') ||
@@ -1575,13 +1577,16 @@ class _DotReportExportPanelState extends State<DotReportExportPanel> {
 
     double previewMinWidth(String h) {
       final l = h.toLowerCase();
+      if (l.contains('region')) return 260;
       if (l.contains('municipality') ||
+          l.contains('province') ||
           l.contains('destination') ||
           l.contains('announcement') ||
           l.contains('details') ||
           l == 'event') {
         return 188;
       }
+      if (l == 'ae') return 210;
       if (l.contains('venue') || l.contains('starting')) return 148;
       return (h.length * 7.2).clamp(96, 168).toDouble();
     }
@@ -1606,6 +1611,10 @@ class _DotReportExportPanelState extends State<DotReportExportPanel> {
       );
     }
 
+    if (tables.length == 1 &&
+        (_selected.id == 'var4' || _selected.id == 'var5')) {
+      return _buildVar4OriginPreview(tables.first);
+    }
     if (tables.length == 1) return tableFor(tables.first);
 
     return Column(
@@ -1628,6 +1637,122 @@ class _DotReportExportPanelState extends State<DotReportExportPanel> {
           tableFor(tables[i]),
         ],
       ],
+    );
+  }
+
+  /// Two-column origin or country list. LGU, OPTACA, and Governor share it.
+  Widget _buildVar4OriginPreview(DotReportPreviewTable table) {
+    final header = TextStyle(
+      color: Colors.white,
+      fontWeight: FontWeight.w800,
+      fontSize: 12.5,
+      letterSpacing: 0.2,
+    );
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: widget.borderColor),
+      ),
+      child: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+            decoration: BoxDecoration(
+              color: widget.primaryColor,
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(13),
+              ),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    table.headers.isEmpty
+                        ? 'Origin'
+                        : table.headers.first,
+                    style: header,
+                  ),
+                ),
+                Text(
+                  table.headers.length > 1 ? table.headers[1] : 'Visits',
+                  style: header,
+                ),
+              ],
+            ),
+          ),
+          if (table.rows.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 28),
+              child: Text(
+                'No rows in this date range.',
+                style: TextStyle(color: widget.textMuted, fontSize: 13),
+              ),
+            )
+          else
+            for (var i = 0; i < table.rows.length; i++)
+              Container(
+                color: i.isOdd ? const Color(0xFFFFF7ED) : Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        table.rows[i].isEmpty ? '—' : table.rows[i].first,
+                        style: TextStyle(
+                          color: widget.textDark,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          height: 1.3,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    Text(
+                      table.rows[i].length > 1 ? table.rows[i][1] : '0',
+                      style: TextStyle(
+                        color: widget.textDark,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 14,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          if (table.footer != null)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+              decoration: BoxDecoration(
+                color: widget.primaryColor.withValues(alpha: 0.12),
+                borderRadius: const BorderRadius.vertical(
+                  bottom: Radius.circular(13),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      table.footer!.isEmpty ? 'TOTAL' : table.footer!.first,
+                      style: TextStyle(
+                        color: widget.textDark,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13.5,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    table.footer!.length > 1 ? table.footer![1] : '',
+                    style: TextStyle(
+                      color: widget.primaryColor,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 16,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
     );
   }
 

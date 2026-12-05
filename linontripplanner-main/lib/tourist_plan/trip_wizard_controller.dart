@@ -5,14 +5,17 @@ import 'package:flutter/foundation.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 
 import '../algorithms/day_itinerary_planner.dart';
+import '../algorithms/most_visited_day_plan.dart';
 import '../algorithms/nearest_neighbor_itinerary.dart';
 import '../data.dart';
 import '../municipal_road_distances.dart';
 import '../municipality_bus_terminals.dart';
 import '../municipality_coordinates.dart';
 import '../road_route_service.dart';
+import '../services/saved_trip_store.dart';
 import '../services/spot_interaction_history.dart';
 import '../trip_planner_utils.dart';
+import '../trip_route_fare_service.dart';
 import '../trip_preferences_store.dart';
 import 'tourist_travel_estimates.dart';
 
@@ -347,9 +350,9 @@ class TripWizardController extends ChangeNotifier {
     return names;
   }
 
-  /// Spots the user may add to [dayIndex]:
-  /// - never shows spots already used on another day
-  /// - Day 1 only shows places near the trip start
+  /// Spots the user may add to [dayIndex]. Spots already on a day are hidden.
+  /// The list covers the whole route, most visited first, so a trip that
+  /// starts in one city still offers the other towns along the way.
   List<TouristSpot> spotsAvailableForDay(int dayIndex) {
     final used = assignedSpotNames;
     final pool = <String, TouristSpot>{};
@@ -362,20 +365,12 @@ class TripWizardController extends ChangeNotifier {
 
     var list = pool.values.where((s) => !used.contains(s.name)).toList();
 
-    if (dayIndex == 0) {
-      list = list.where(_isNearTripStart).toList();
-    }
     final from = dayCurrentPlace(dayIndex);
-    if (from != null) {
-      return _nearestNeighbor.rankUnvisited(
-        from: from,
-        candidates: list,
-        visited: used,
-      );
-    }
     list.sort((a, b) {
-      final da = _routeProgressKm(a) ?? 999;
-      final db = _routeProgressKm(b) ?? 999;
+      final visits = b.visitors.compareTo(a.visitors);
+      if (visits != 0) return visits;
+      final da = from == null ? (_routeProgressKm(a) ?? 999) : (_travelKm(from, a) ?? 999);
+      final db = from == null ? (_routeProgressKm(b) ?? 999) : (_travelKm(from, b) ?? 999);
       final c = da.compareTo(db);
       if (c != 0) return c;
       return b.rating.compareTo(a.rating);
@@ -474,8 +469,18 @@ class TripWizardController extends ChangeNotifier {
 
   /// Closest unvisited spot from where [dayIndex] currently is.
   TouristSpot? nearestUnvisitedForDay(int dayIndex) {
-    final list = spotsAvailableForDay(dayIndex);
-    return list.isEmpty ? null : list.first;
+    final used = visitedSpotNames;
+    final list = routeSpotPool.where((s) => !used.contains(s.name));
+    final from = dayCurrentPlace(dayIndex);
+    if (from == null) {
+      final rest = list.toList();
+      return rest.isEmpty ? null : rest.first;
+    }
+    return _nearestNeighbor.nearestUnvisited(
+      from: from,
+      candidates: list,
+      visited: used,
+    );
   }
 
   /// Adds the nearest unvisited spot to [dayIndex]; returns an error message
@@ -578,38 +583,6 @@ class TripWizardController extends ChangeNotifier {
     }
   }
 
-  bool _isNearTripStart(TouristSpot spot) {
-    final s = start;
-    if (s == null) return true;
-    final spotIdx = roadTableIndexFor(spot.location);
-    if (spotIdx != null && spotIdx == _roadIndexOf(s)) return true;
-    final loc = spot.location.trim().toLowerCase();
-    final aliases = municipalityAliases(s).map((a) => a.toLowerCase());
-    for (final a in aliases) {
-      if (a.isEmpty) continue;
-      if (loc == a || loc.contains(a) || a.contains(loc)) return true;
-    }
-    final km = _routeProgressKm(spot);
-    if (km == null) {
-      // No coords: keep if on corridor municipalities near the start of the list.
-      final onRoute = municipalitiesOnRoute;
-      if (onRoute.isEmpty) return true;
-      final startHalf = (onRoute.length / 2).ceil().clamp(1, onRoute.length);
-      for (var i = 0; i < startHalf; i++) {
-        final aliasesM = municipalityAliases(onRoute[i]).map((a) => a.toLowerCase());
-        for (final a in aliasesM) {
-          if (a.isNotEmpty && (loc == a || loc.contains(a) || a.contains(loc))) {
-            return true;
-          }
-        }
-      }
-      return false;
-    }
-    return km <= _day1MaxKmFromStart;
-  }
-
-  static const double _day1MaxKmFromStart = 25;
-
   /// Km from the trip start along the road route, so spots sort in driving
   /// order. Falls back to road km from the start when there is no route.
   double? _routeProgressKm(TouristSpot spot) {
@@ -678,8 +651,11 @@ class TripWizardController extends ChangeNotifier {
   /// Hard cap: each day can have at most 4 tourist spots.
   static const int absoluteMaxSpotsPerDay = 4;
 
-  /// Load route spots, then open day assignment (step 2). Days start empty for
-  /// a new route; the user adds spots (or taps Suggest plan) themselves.
+  /// A planned day starts at 8:00 AM and should finish by 6:00 PM.
+  static const int dayEndMinutes = 18 * 60;
+
+  /// Load route spots, then open day assignment. A new route is filled
+  /// automatically with the most visited spots along the whole route.
   Future<void> goToItinerary() async {
     final err = tripInfoValidationError();
     if (err != null) throw StateError(err);
@@ -690,12 +666,11 @@ class TripWizardController extends ChangeNotifier {
     if (routeKey != _plannedRouteKey) {
       final onRoute = {for (final r in routeSuggestions) r.spot.name};
       selectedSpots.removeWhere((s) => !onRoute.contains(s.name));
-      daySpotAssignments = List.generate(tripDays, (_) => <TouristSpot>[]);
       spotStartMinutesOverride.clear();
       _endedDays.clear();
       _clearOrderLocks();
       _userDayCount = tripDays;
-      algorithmInsight = null;
+      _applyMostVisitedPlan();
       _plannedRouteKey = routeKey;
     } else {
       _ensureDayBuckets();
@@ -1010,10 +985,9 @@ class TripWizardController extends ChangeNotifier {
 
   Future<void> redistributeEvenly() => suggestRouteDayPlan();
 
-  /// Nearest Neighbor plan within the selected travel days. Day 1 starts at
-  /// the trip start, each day takes the closest unvisited spots until it holds
-  /// [absoluteMaxSpotsPerDay], and the next day starts from its last spot.
-  /// Spots that do not fit stay selected but unassigned.
+  /// Fills the selected travel days with the most visited spots on the route.
+  /// Towns are shared so the plan is not only the starting city, and each day
+  /// stops at 6:00 PM or at [absoluteMaxSpotsPerDay].
   Future<void> suggestRouteDayPlan() async {
     loadingDayPlan = true;
     notifyListeners();
@@ -1021,48 +995,231 @@ class TripWizardController extends ChangeNotifier {
       if (routeSuggestions.isEmpty && start != null && end != null) {
         await calculateRouteAndSuggestions();
       }
-      final from = _startPlace;
-      if (from == null) return;
-
-      final planned = _nearestNeighbor.planDays(
-        start: from,
-        spots: routeSpotPool,
-        maxSpotsPerDay: absoluteMaxSpotsPerDay,
-      );
-
-      final userDays = tripDays < 1 ? 1 : tripDays;
-      final kept = planned.take(userDays).toList();
-      final overflow = [
-        for (final day in planned.skip(userDays)) ...day,
-      ];
-      daySpotAssignments = [
-        for (var d = 0; d < userDays; d++)
-          d < kept.length ? List<TouristSpot>.from(kept[d]) : <TouristSpot>[],
-      ];
-      _endedDays.clear();
-      _clearOrderLocks();
-      spotStartMinutesOverride.clear();
-      _userDayCount = userDays;
-
-      selectedSpots
-        ..clear()
-        ..addAll([for (final d in planned) ...d]);
-
-      final placed = kept.fold<int>(0, (sum, day) => sum + day.length);
-      if (overflow.isNotEmpty) {
-        dayCapacityWarning =
-            '${overflow.length} spot${overflow.length == 1 ? '' : 's'} '
-            'need more days or fewer destinations.';
-      } else {
-        dayCapacityWarning = null;
-      }
-      algorithmInsight = placed == 0
-          ? null
-          : 'Planned $placed spot${placed == 1 ? '' : 's'} across $userDays day${userDays == 1 ? '' : 's'}.';
+      _applyMostVisitedPlan();
     } finally {
       loadingDayPlan = false;
       notifyListeners();
     }
+  }
+
+  /// Firestore id of the generated plan. Finish updates this same document
+  /// from draft to completed so an abandoned plan is not counted twice.
+  String? draftTripId;
+
+  void _applyMostVisitedPlan() {
+    final userDays = tripDays < 1 ? 1 : tripDays;
+    final attractions = [
+      for (final spot in routeSpotPool)
+        if (!spot.isHotel) spot,
+    ];
+    final planned = planMostVisitedDays<TouristSpot>(
+      stops: [
+        for (final spot in attractions)
+          MostVisitedStop(
+            spot: spot,
+            visitors: spot.visitors,
+            routeIndex: _routeIndexOfSpot(spot),
+          ),
+      ],
+      tripDays: userDays,
+      dayStartMinutes: dayStartMinutesFor(0),
+      dayEndMinutes: dayEndMinutes,
+      maxSpotsPerDay: absoluteMaxSpotsPerDay,
+      travelMinutes: (from, to) => _legMinutes(from, to),
+      stayMinutes: (spot) => spot.isHotel ? 30 : estimatedStayMinutes(spot),
+    );
+    daySpotAssignments = [
+      for (final day in planned) List<TouristSpot>.from(day),
+    ];
+    _placeOvernightLodging();
+    _fitPlanToBudget();
+    _endedDays.clear();
+    _clearOrderLocks();
+    spotStartMinutesOverride.clear();
+    _userDayCount = userDays;
+    _syncSelectedFromDays();
+
+    final placed = selectedSpots.where((s) => !s.isHotel).length;
+    final towns = selectedSpots.map((s) => s.location.trim()).toSet()
+      ..removeWhere((name) => name.isEmpty);
+    final cost = estimatedTotalPhp;
+    final budget = budgetPhp.round();
+    final fit = cost <= budget
+        ? 'within the ${formatFarePhp(budget)} budget'
+        : '${formatFarePhp(cost - budget)} over the ${formatFarePhp(budget)} budget';
+    dayCapacityWarning = null;
+    algorithmInsight = placed == 0
+        ? null
+        : 'From ${start?.shortName ?? start?.name ?? 'start'} to '
+            '${end?.shortName ?? end?.name ?? 'end'}: '
+            '$placed spot${placed == 1 ? '' : 's'}'
+            '${towns.length > 1 ? ' in ${towns.length} towns' : ''}. '
+            'Estimated cost ${formatFarePhp(cost)}, $fit.';
+    unawaited(_persistDraft());
+  }
+
+  void _syncSelectedFromDays() {
+    selectedSpots
+      ..clear()
+      ..addAll([for (final day in daySpotAssignments) ...day]);
+  }
+
+  /// One lodging per night in the town where that day ends.
+  ///
+  /// Constraint greedy: same municipality as the last stop, nightly rate at
+  /// or under the budget share for that night, then the lowest rate. This is
+  /// the practical choice for lodging (the full orienteering-plus-hotel
+  /// problem is not solvable exactly at this size).
+  void _placeOvernightLodging() {
+    if (!needsAccommodation) return;
+    final nightsToCover = math.min(nights, daySpotAssignments.length);
+    final perNight = budgetPhp <= 0
+        ? 0
+        : (budgetPhp / (nights < 1 ? 1 : nights) / math.max(1, (travelers + 1) ~/ 2))
+            .floor();
+    for (var d = 0; d < nightsToCover; d++) {
+      final day = daySpotAssignments[d];
+      if (day.isEmpty || day.any((s) => s.isHotel)) continue;
+      final hotel = _cheapestLodging(day.last.location, perNight);
+      if (hotel != null) day.add(hotel);
+    }
+  }
+
+  TouristSpot? _cheapestLodging(String location, int maxNightly) {
+    TouristSpot? best;
+    var bestRate = 1 << 30;
+    for (final spot in allSpots) {
+      if (!spot.isHotel) continue;
+      if (!_sameTown(spot.location, location)) continue;
+      final rate = parsePesoAmountFromText(spot.priceRange)?.round() ?? 1500;
+      if (maxNightly > 0 && rate > maxNightly) continue;
+      if (rate < bestRate) {
+        best = spot;
+        bestRate = rate;
+      }
+    }
+    return best;
+  }
+
+  bool _sameTown(String a, String b) {
+    final left = normalizeMunicipalityName(a);
+    final right = normalizeMunicipalityName(b);
+    if (left.isEmpty || right.isEmpty) return false;
+    return left == right || left.contains(right) || right.contains(left);
+  }
+
+  void _fitPlanToBudget() {
+    final budget = budgetPhp.round();
+    if (budget <= 0) return;
+    String? startAnchor;
+    String? endAnchor;
+    for (final day in daySpotAssignments) {
+      for (final spot in day) {
+        if (spot.isHotel) continue;
+        startAnchor ??= spot.name;
+        endAnchor = spot.name;
+      }
+    }
+    final protected = {if (startAnchor != null) startAnchor, if (endAnchor != null) endAnchor};
+    daySpotAssignments = fitDaysToBudget<TouristSpot>(
+      days: daySpotAssignments,
+      budget: budget,
+      totalCost: _priceDays,
+      value: (spot) => spot.isHotel ? -1 : spot.visitors,
+      protect: (spot) => protected.contains(spot.name),
+    );
+  }
+
+  /// Entrance, food, and lodging for [days]. Transport is added in the
+  /// displayed estimated total after the plan is chosen.
+  int _priceDays(List<List<TouristSpot>> days) {
+    final spots = [for (final day in days) ...day];
+    var cost = 0;
+    var hasFood = false;
+    var hasHotel = false;
+    final rooms = travelers < 1 ? 1 : ((travelers + 1) ~/ 2);
+    for (final spot in spots) {
+      cost += parseSpotEntranceFee(spot) * travelers;
+      final food = parsePesoAmountFromText(spot.foodAndDrinksPrice);
+      if (food != null) {
+        hasFood = true;
+        cost += food.round() * travelers;
+      }
+      if (!spot.isHotel) continue;
+      hasHotel = true;
+      final rate = parsePesoAmountFromText(spot.priceRange)?.round() ?? 1500;
+      cost += rate * rooms;
+    }
+    if (!hasFood) {
+      cost += 250 * travelers * (tripDays < 1 ? 1 : tripDays);
+    }
+    if (!hasHotel && needsAccommodation) {
+      final nightCount = nights < 1 ? 1 : nights;
+      cost += 1200 * nightCount * rooms;
+    }
+    return cost;
+  }
+
+  SavedTripPlan buildSavedPlan({
+    required String id,
+    required String status,
+  }) {
+    return SavedTripPlan(
+      id: id,
+      createdAt: DateTime.now(),
+      startName: start?.name ?? '',
+      endName: end?.name ?? '',
+      arrivalDate: arrivalDate,
+      departureDate: departureDate,
+      tripDays: tripDays,
+      travelers: travelers,
+      transportMode: transportMode,
+      budgetPhp: budgetPhp,
+      estimatedTotalPhp: estimatedTotalPhp,
+      daySpotNames: [
+        for (final day in spotsByDay) [for (final spot in day) spot.name],
+      ],
+      routeType: routeDirection?.name ?? '',
+      status: status,
+    );
+  }
+
+  Future<void> _persistDraft() async {
+    if (assignedSpotNames.isEmpty) return;
+    draftTripId ??= 'draft_${DateTime.now().millisecondsSinceEpoch}';
+    try {
+      await SavedTripStore.instance.save(
+        buildSavedPlan(
+          id: draftTripId!,
+          status: SavedTripPlan.statusDraft,
+        ),
+      );
+    } catch (e) {
+      debugPrint('Trip draft was not saved: $e');
+    }
+  }
+
+  int _routeIndexOfSpot(TouristSpot spot) {
+    final onRoute = municipalitiesOnRoute;
+    final spotIdx = roadTableIndexFor(spot.location);
+    final loc = normalizeMunicipalityName(spot.location);
+    for (var i = 0; i < onRoute.length; i++) {
+      if (spotIdx != null && _roadIndexOf(onRoute[i]) == spotIdx) return i;
+      if (municipalityAliases(onRoute[i]).any(
+        (a) =>
+            a.isNotEmpty && (loc == a || loc.contains(a) || a.contains(loc)),
+      )) {
+        return i;
+      }
+    }
+    return onRoute.length;
+  }
+
+  int _legMinutes(TouristSpot? from, TouristSpot to) {
+    if (from == null) return 0;
+    final km = _travelKm(_placeOfSpot(from), to);
+    if (km == null || km <= 0) return 15;
+    return travelMinutesForKm(km, transportMode);
   }
 
   void clearAllDayAssignments() {
@@ -1235,6 +1392,8 @@ class TripWizardController extends ChangeNotifier {
     }
 
     out.sort((a, b) {
+      final visits = b.spot.visitors.compareTo(a.spot.visitors);
+      if (visits != 0) return visits;
       final interestA = _interestScore(a.spot);
       final interestB = _interestScore(b.spot);
       if (interestA != interestB) return interestB.compareTo(interestA);
@@ -1349,15 +1508,19 @@ class TripWizardController extends ChangeNotifier {
   int get accommodationEstimatePhp {
     if (!needsAccommodation) return 0;
     // Soft provincial mid-range estimate when hotels not selected.
-    final hasHotel = selectedSpots.any((s) => s.isHotel);
-    if (hasHotel) {
-      return selectedSpots
-              .where((s) => s.isHotel)
-              .fold<int>(0, (sum, s) {
-            final v = parsePesoAmountFromText(s.priceRange) ?? 1500;
-            return sum + v.round();
-          }) *
-          nights;
+    final hotels = selectedSpots.where((s) => s.isHotel).toList();
+    if (hotels.isNotEmpty) {
+      final rooms = travelers < 1 ? 1 : ((travelers + 1) ~/ 2);
+      if (hotels.length == 1) {
+        final rate = parsePesoAmountFromText(hotels.first.priceRange) ?? 1500;
+        final nightCount = nights < 1 ? 1 : nights;
+        return rate.round() * nightCount * rooms;
+      }
+      var sum = 0;
+      for (final spot in hotels) {
+        sum += (parsePesoAmountFromText(spot.priceRange) ?? 1500).round();
+      }
+      return sum * rooms;
     }
     return (1200 * nights * ((travelers + 1) ~/ 2));
   }

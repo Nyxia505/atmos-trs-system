@@ -94,3 +94,19 @@ Future<String> addGovernorCustomEventType(String raw) async {
   }
   return label;
 }
+
+Future<void> deleteGovernorCustomEventType(String raw) async {
+  final label = normalizeCatalogEventType(raw);
+  if (label.isEmpty) return;
+  governorCustomEventTypes.removeWhere(
+    (item) => item.toLowerCase() == label.toLowerCase(),
+  );
+  try {
+    await FirebaseFirestore.instance
+        .collection(kGovernorEventTypesCollection)
+        .doc(governorEventTypeDocId(label))
+        .delete();
+  } catch (e) {
+    debugPrint('deleteGovernorCustomEventType: $e');
+  }
+}

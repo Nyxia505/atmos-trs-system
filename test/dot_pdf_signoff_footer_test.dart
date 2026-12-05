@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:atmos_trs_system/config/supabase_report_templates_config.dart';
@@ -71,6 +72,48 @@ void main() {
     final long = await build(form: b, rowCount: 30);
     expect(String.fromCharCodes(short.take(5)), '%PDF-');
     expect(String.fromCharCodes(long.take(5)), '%PDF-');
+  });
+
+  test('province-wide VAR 2 PDF continues onto later pages', () async {
+    final form = kDotFormCatalog.firstWhere((e) => e.id == 'var2');
+    final bytes = await buildDotReportPdfBytes(
+      form: form,
+      preview: DotReportPreviewTable(
+        title: 'Visitor record',
+        headers: const [
+          'Attraction',
+          'Code',
+          'This municipality',
+          'This province',
+          'Other province',
+          'Foreign',
+          'Total',
+        ],
+        rows: [
+          for (var i = 1; i <= 120; i++)
+            [
+              'Attraction $i — Misamis Occidental viewpoint',
+              '—',
+              '0',
+              '${i * 3}',
+              '0',
+              '${i}',
+              '${i * 4}',
+            ],
+        ],
+        summaryLine: 'VAR 2 · all municipalities',
+        footer: const ['Total', '', '0', '0', '0', '0', '0'],
+      ),
+      scopeLabel: 'All municipalities (province)',
+      startDate: DateTime(2026, 10, 1),
+      endDate: DateTime(2026, 12, 5),
+      paperSize: DotPdfPaperSize.long,
+    );
+    expect(String.fromCharCodes(bytes.take(5)), '%PDF-');
+    final pages = RegExp(r'/Type\s*/Page(?!s)')
+        .allMatches(latin1.decode(bytes, allowInvalid: true))
+        .length;
+    expect(pages, greaterThan(1));
   });
 
   test('letter paper size still builds with sign-off', () async {

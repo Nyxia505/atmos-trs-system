@@ -41,6 +41,26 @@ class DotReportTemplateFetchException implements Exception {
   String toString() => message;
 }
 
+/// Official DAE-3 columns are a few characters wide, so province, municipality,
+/// and hotel names are clipped. LGU, OPTACA, and Governor share this export.
+void applyDae3ReadableColumns(Sheet sheet) {
+  const widths = <int, double>{
+    1: 24, // Province
+    2: 20, // Municipality
+    3: 10, // Year
+    4: 14, // Month
+    5: 32, // AE-ID
+    6: 12, // Type-Class
+    7: 14, // Total Rooms
+    8: 18, // Total Guest Checked-in
+    9: 16, // Total Guest Night
+    10: 20, // Total No. of Rooms Occupied
+  };
+  for (final entry in widths.entries) {
+    sheet.setColumnWidth(entry.key, entry.value);
+  }
+}
+
 /// Fetches official DOT templates from Supabase and appends ATMOS data sheets.
 class DotReportExportService {
   final http.Client _client;
@@ -710,22 +730,48 @@ class DotReportExportService {
     final excel = Excel.createExcel();
     final data = excel['ATMOS_DATA'];
     _removeSheetIfExists(excel, 'Sheet1');
-    _writeHeaderRow(data, 0, [
-      form.code,
-      form.title,
-      scopeLabel,
-      '${startDate.toIso8601String().split('T').first} → ${endDate.toIso8601String().split('T').first}',
-    ]);
-    _writeHeaderRow(data, 1, [preview.summaryLine]);
-    _writeHeaderRow(data, 3, preview.headers);
-    for (var i = 0; i < preview.rows.length; i++) {
-      _writeRow(data, 4 + i, preview.rows[i]);
-    }
-    if (preview.footer != null) {
-      _writeRow(data, 4 + preview.rows.length, preview.footer!);
+    if (form.id == 'dae3b2_domestic') {
+      _writeDae3b2DomesticSheet(
+        data,
+        form: form,
+        preview: preview,
+        scopeLabel: scopeLabel,
+        startDate: startDate,
+        endDate: endDate,
+      );
+    } else if (form.id == 'var4' || form.id == 'var5') {
+      _writeVar4DomesticSheet(
+        data,
+        form: form,
+        preview: preview,
+        scopeLabel: scopeLabel,
+        startDate: startDate,
+        endDate: endDate,
+      );
+    } else {
+      _writeHeaderRow(data, 0, [
+        form.code,
+        form.title,
+        scopeLabel,
+        '${startDate.toIso8601String().split('T').first} → ${endDate.toIso8601String().split('T').first}',
+      ]);
+      _writeHeaderRow(data, 1, [preview.summaryLine]);
+      _writeHeaderRow(data, 3, preview.headers);
+      for (var i = 0; i < preview.rows.length; i++) {
+        _writeRow(data, 4 + i, preview.rows[i]);
+      }
+      if (preview.footer != null) {
+        _writeRow(data, 4 + preview.rows.length, preview.footer!);
+      }
     }
     final gaps = excel['ATMOS_GAPS'];
     _writeGapsSheet(gaps, gapList);
+    if (form.id == 'var4' ||
+        form.id == 'var5' ||
+        form.id == 'dae3b2_domestic') {
+      gaps.setColumnWidth(0, 8);
+      gaps.setColumnWidth(1, 88);
+    }
 
     final bytes = excel.encode() ?? <int>[];
 
@@ -986,6 +1032,9 @@ class DotReportExportService {
       _setCellValue(sheet, r, 9, row.guestNights);
       _setCellValue(sheet, r, 10, row.roomsOccupied);
     }
+    applyDae3ReadableColumns(sheet);
+    final monthSheet = excel.tables['AUG'];
+    if (monthSheet != null) applyDae3ReadableColumns(monthSheet);
 
     _removeSheetIfExists(excel, 'ATMOS_GAPS');
     final gaps = excel['ATMOS_GAPS'];
@@ -1243,6 +1292,313 @@ class DotReportExportService {
     for (var i = 0; i < gaps.length; i++) {
       _writeRow(sheet, i + 3, ['${i + 1}', gaps[i]]);
     }
+  }
+
+  /// DAE 3B.2 region × month sheet. Region names and month counts each get a column.
+  void _writeDae3b2DomesticSheet(
+    Sheet sheet, {
+    required DotFormCatalogEntry form,
+    required DotReportPreviewTable preview,
+    required String scopeLabel,
+    required DateTime startDate,
+    required DateTime endDate,
+  }) {
+    const orange = 'FFFF7900';
+    const cream = 'FFFFF7ED';
+    const ink = 'FF171721';
+    const muted = 'FF6B7280';
+    const white = 'FFFFFFFF';
+    const zebra = 'FFFFF7ED';
+    const line = 'FFF2D5BD';
+    final headers = preview.headers.isEmpty
+        ? const ['PH Region of Residence', 'Total Arrivals', 'Guest Nights']
+        : preview.headers;
+    final lastCol = headers.length - 1;
+
+    CellStyle paint({
+      bool bold = false,
+      String color = ink,
+      String fill = white,
+      int size = 11,
+      HorizontalAlign align = HorizontalAlign.Left,
+    }) {
+      final edge = Border(
+        borderStyle: BorderStyle.Thin,
+        borderColorHex: ExcelColor.fromHexString(line),
+      );
+      return CellStyle(
+        bold: bold,
+        fontSize: size,
+        fontColorHex: ExcelColor.fromHexString(color),
+        backgroundColorHex: ExcelColor.fromHexString(fill),
+        horizontalAlign: align,
+        verticalAlign: VerticalAlign.Center,
+        leftBorder: edge,
+        rightBorder: edge,
+        topBorder: edge,
+        bottomBorder: edge,
+      );
+    }
+
+    void banner(int row, String text, CellStyle style, double height) {
+      for (var c = 0; c <= lastCol; c++) {
+        final cell = sheet.cell(
+          CellIndex.indexByColumnRow(columnIndex: c, rowIndex: row),
+        );
+        cell.value = TextCellValue(c == 0 ? text : '');
+        cell.cellStyle = style;
+      }
+      if (lastCol > 0) {
+        sheet.merge(
+          CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: row),
+          CellIndex.indexByColumnRow(columnIndex: lastCol, rowIndex: row),
+        );
+      }
+      sheet.setRowHeight(row, height);
+    }
+
+    String day(DateTime d) =>
+        '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+    double widthFor(String header, {required bool first}) {
+      final h = header.toLowerCase();
+      if (first || h.contains('region') || h.contains('detail')) return 36;
+      if (h.contains('arrival')) return 16;
+      if (h.contains('night')) return 14;
+      if (RegExp(r'^\d{4}-\d{2}$').hasMatch(header.trim())) return 12;
+      return 16;
+    }
+
+    banner(
+      0,
+      form.title,
+      paint(bold: true, color: white, fill: orange, size: 16),
+      28,
+    );
+    banner(
+      1,
+      '$scopeLabel  ·  ${day(startDate)} → ${day(endDate)}',
+      paint(bold: true, color: ink, fill: cream, size: 11),
+      20,
+    );
+    banner(
+      2,
+      preview.summaryLine,
+      paint(color: muted, fill: white, size: 10),
+      18,
+    );
+
+    for (var c = 0; c < headers.length; c++) {
+      final numeric = c > 0;
+      final cell = sheet.cell(
+        CellIndex.indexByColumnRow(columnIndex: c, rowIndex: 4),
+      );
+      cell.value = TextCellValue(headers[c]);
+      cell.cellStyle = paint(
+        bold: true,
+        color: white,
+        fill: orange,
+        size: 11,
+        align: numeric ? HorizontalAlign.Right : HorizontalAlign.Left,
+      );
+      sheet.setColumnWidth(c, widthFor(headers[c], first: c == 0));
+    }
+    sheet.setRowHeight(4, 22);
+
+    void writeBody(int rowIndex, List<String> values, {required bool total, required bool band}) {
+      final fill = total ? cream : (band ? zebra : white);
+      for (var c = 0; c < headers.length; c++) {
+        final raw = c < values.length ? values[c] : '';
+        final count = c == 0 ? null : int.tryParse(raw.trim());
+        final cell = sheet.cell(
+          CellIndex.indexByColumnRow(columnIndex: c, rowIndex: rowIndex),
+        );
+        cell.value = count == null ? TextCellValue(raw) : IntCellValue(count);
+        cell.cellStyle = paint(
+          bold: total || c > 0,
+          color: total && c > 0 ? orange : ink,
+          fill: fill,
+          size: total ? 12 : 11,
+          align: c == 0 ? HorizontalAlign.Left : HorizontalAlign.Right,
+        );
+      }
+      sheet.setRowHeight(rowIndex, total ? 22 : 18);
+    }
+
+    for (var i = 0; i < preview.rows.length; i++) {
+      writeBody(5 + i, preview.rows[i], total: false, band: i.isOdd);
+    }
+    if (preview.footer != null) {
+      writeBody(
+        5 + preview.rows.length,
+        preview.footer!,
+        total: true,
+        band: false,
+      );
+    }
+  }
+
+  /// Readable VAR 4 / VAR 5 sheet: wide label column and visit counts.
+  /// Same rows as the dashboard preview. LGU, OPTACA, and Governor share it.
+  void _writeVar4DomesticSheet(
+    Sheet sheet, {
+    required DotFormCatalogEntry form,
+    required DotReportPreviewTable preview,
+    required String scopeLabel,
+    required DateTime startDate,
+    required DateTime endDate,
+  }) {
+    const orange = 'FFFF7900';
+    const cream = 'FFFFF7ED';
+    const ink = 'FF171721';
+    const muted = 'FF6B7280';
+    const white = 'FFFFFFFF';
+    const zebra = 'FFFFF7ED';
+    const line = 'FFF2D5BD';
+
+    CellStyle paint({
+      bool bold = false,
+      String color = ink,
+      String fill = white,
+      int size = 11,
+      HorizontalAlign align = HorizontalAlign.Left,
+    }) {
+      final edge = Border(
+        borderStyle: BorderStyle.Thin,
+        borderColorHex: ExcelColor.fromHexString(line),
+      );
+      return CellStyle(
+        bold: bold,
+        fontSize: size,
+        fontColorHex: ExcelColor.fromHexString(color),
+        backgroundColorHex: ExcelColor.fromHexString(fill),
+        horizontalAlign: align,
+        verticalAlign: VerticalAlign.Center,
+        leftBorder: edge,
+        rightBorder: edge,
+        topBorder: edge,
+        bottomBorder: edge,
+      );
+    }
+
+    void banner(int row, String text, CellStyle style, double height) {
+      for (var c = 0; c < 2; c++) {
+        final cell = sheet.cell(
+          CellIndex.indexByColumnRow(columnIndex: c, rowIndex: row),
+        );
+        cell.value = TextCellValue(c == 0 ? text : '');
+        cell.cellStyle = style;
+      }
+      sheet.merge(
+        CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: row),
+        CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: row),
+      );
+      sheet.setRowHeight(row, height);
+    }
+
+    String day(DateTime d) =>
+        '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+    banner(
+      0,
+      form.title,
+      paint(bold: true, color: white, fill: orange, size: 16),
+      28,
+    );
+    banner(
+      1,
+      '$scopeLabel  ·  ${day(startDate)} → ${day(endDate)}',
+      paint(bold: true, color: ink, fill: cream, size: 11),
+      20,
+    );
+    banner(
+      2,
+      preview.summaryLine,
+      paint(color: muted, fill: white, size: 10),
+      18,
+    );
+
+    final headerStyle = paint(
+      bold: true,
+      color: white,
+      fill: orange,
+      size: 11,
+    );
+    final originHeader = preview.headers.isNotEmpty
+        ? preview.headers.first
+        : 'Origin (city / province)';
+    final visitsHeader =
+        preview.headers.length > 1 ? preview.headers[1] : 'Visits';
+    final originHead = sheet.cell(
+      CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: 4),
+    );
+    originHead.value = TextCellValue(originHeader);
+    originHead.cellStyle = headerStyle;
+    final visitsHead = sheet.cell(
+      CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: 4),
+    );
+    visitsHead.value = TextCellValue(visitsHeader);
+    visitsHead.cellStyle = paint(
+      bold: true,
+      color: white,
+      fill: orange,
+      size: 11,
+      align: HorizontalAlign.Right,
+    );
+    sheet.setRowHeight(4, 22);
+
+    for (var i = 0; i < preview.rows.length; i++) {
+      final row = preview.rows[i];
+      final fill = i.isOdd ? zebra : white;
+      final origin = row.isEmpty ? '' : row.first;
+      final visits = row.length > 1 ? row[1] : '';
+      final originCell = sheet.cell(
+        CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: 5 + i),
+      );
+      originCell.value = TextCellValue(origin);
+      originCell.cellStyle = paint(fill: fill, size: 11);
+      final visitsCell = sheet.cell(
+        CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: 5 + i),
+      );
+      final count = int.tryParse(visits.trim());
+      visitsCell.value =
+          count == null ? TextCellValue(visits) : IntCellValue(count);
+      visitsCell.cellStyle = paint(
+        bold: true,
+        fill: fill,
+        size: 11,
+        align: HorizontalAlign.Right,
+      );
+      sheet.setRowHeight(5 + i, 18);
+    }
+
+    if (preview.footer != null) {
+      final r = 5 + preview.rows.length;
+      final label = preview.footer!.isEmpty ? 'TOTAL' : preview.footer!.first;
+      final visits = preview.footer!.length > 1 ? preview.footer![1] : '';
+      final labelCell = sheet.cell(
+        CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: r),
+      );
+      labelCell.value = TextCellValue(label);
+      labelCell.cellStyle = paint(bold: true, fill: cream, size: 12);
+      final totalCell = sheet.cell(
+        CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: r),
+      );
+      final count = int.tryParse(visits.trim());
+      totalCell.value =
+          count == null ? TextCellValue(visits) : IntCellValue(count);
+      totalCell.cellStyle = paint(
+        bold: true,
+        color: orange,
+        fill: cream,
+        size: 12,
+        align: HorizontalAlign.Right,
+      );
+      sheet.setRowHeight(r, 22);
+    }
+
+    sheet.setColumnWidth(0, 46);
+    sheet.setColumnWidth(1, 16);
   }
 
   void _writeHeaderRow(Sheet sheet, int row, List<dynamic> values) {

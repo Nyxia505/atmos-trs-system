@@ -73,43 +73,23 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(const MaterialApp(home: AdminEventFormPage()));
-    expect(find.text('Add event'), findsOneWidget);
-    expect(find.text('Event Details'), findsOneWidget);
-    expect(find.text('Event title *'), findsOneWidget);
-    expect(find.text('Event type *'), findsOneWidget);
-    expect(find.text('Municipality *'), findsOneWidget);
-    expect(find.text('Venue *'), findsOneWidget);
-    expect(find.text('Description'), findsWidgets);
-    expect(find.text('Image URL (optional)'), findsOneWidget);
+    expect(find.text('New Post'), findsOneWidget);
+    expect(find.text('Title'), findsOneWidget);
+    expect(find.text('Category / Type'), findsOneWidget);
+    expect(find.text('Event'), findsWidgets);
+    expect(find.text('All day'), findsOneWidget);
+    expect(find.text('Details'), findsOneWidget);
+    expect(find.text('Add photo'), findsOneWidget);
+    expect(find.text('Venue'), findsOneWidget);
 
-    await tester.ensureVisible(find.text('Save'));
+    await tester.ensureVisible(find.text('Publish'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Save'));
+    await tester.tap(find.text('Publish'));
     await tester.pump();
 
     expect(find.text('Enter an event title'), findsOneWidget);
-    expect(find.text('Select a municipality'), findsOneWidget);
+    expect(find.text('Select a municipality'), findsWidgets);
     expect(find.text('Enter a venue'), findsOneWidget);
-  });
-
-  testWidgets('add announcement form keeps title, message, and date', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      const MaterialApp(home: AdminAnnouncementFormPage()),
-    );
-    expect(find.text('Add announcement'), findsOneWidget);
-    expect(find.text('Title *'), findsOneWidget);
-    expect(find.text('Message (optional)'), findsOneWidget);
-    expect(find.text('Publish date'), findsOneWidget);
-    expect(find.text('Image URL (optional)'), findsOneWidget);
-
-    await tester.ensureVisible(find.text('Save announcement'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Save announcement'));
-    await tester.pump();
-
-    expect(find.text('Enter a title'), findsOneWidget);
   });
 
   testWidgets(
@@ -132,7 +112,7 @@ void main() {
         ),
       );
       expect(find.text('Provincial Celebration'), findsWidgets);
-      expect(find.text(kProvinceWideLabel), findsOneWidget);
+      expect(find.text(kProvinceWideDisplay), findsWidgets);
       expect(find.text('Capitol Grounds'), findsOneWidget);
     },
   );
