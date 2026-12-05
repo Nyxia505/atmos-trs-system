@@ -26,9 +26,8 @@ class LoginAuthMessages {
   static const invalidEmail = 'Please enter a valid email address.';
   static const emptyPassword = 'Please enter your password.';
   static const wrongPassword =
-      'Sorry, your password is incorrect. Please try again.';
-  static const unregisteredEmail =
-      'Sorry, your email is not registered. Please sign up first.';
+      'Your password is incorrect. Please try again.';
+  static const unregisteredEmail = 'The email is not registered';
   static const ambiguousCredentials =
       'Incorrect email or password. Please try again or sign up.';
   static const networkError =

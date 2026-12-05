@@ -418,4 +418,45 @@ void main() {
     expect(january.arrivals[0], 5);
     expect(january.arrivals.fold<double>(0, (s, v) => s + v), 5);
   });
+
+  test('a timestamp birth date and a missing sex still fill an age group', () {
+    final stats = VisitAnalyticsSnapshot.build(
+      now: DateTime(2026, 10, 16),
+      range: 'This Month',
+      tourists: const [
+        {
+          'firebaseUid': 'dir-1',
+          'age': 30,
+          'sex': 'Male',
+        },
+      ],
+      checkIns: [
+        {
+          'userId': 'dir-1',
+          'timestamp': DateTime(2026, 10, 4, 11),
+          'visitorCount': 1,
+          'municipality': 'Oroquieta City',
+          'spot_name': 'Plaza',
+          'touristSex': 'Male',
+        },
+        {
+          'timestamp': DateTime(2026, 10, 5, 11),
+          'visitorCount': 1,
+          'municipality': 'Oroquieta City',
+          'spot_name': 'Falls',
+          'touristDateOfBirth': _BirthStamp(DateTime(2014, 3, 1)),
+        },
+      ],
+    );
+
+    expect(stats.ageSeries.firstWhere((row) => row.label == '25-34').male, 1);
+    expect(stats.ageSeries.firstWhere((row) => row.label == '0-17').others, 1);
+    expect(stats.male, 1);
+  });
+}
+
+class _BirthStamp {
+  _BirthStamp(this.date);
+  final DateTime date;
+  DateTime toDate() => date;
 }

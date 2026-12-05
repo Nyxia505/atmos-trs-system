@@ -5219,6 +5219,18 @@ class _GovernorDashboardState extends State<GovernorDashboard>
                       categoryBySpotId: _governorCategoryBySpotId(),
                       categoryBySpotName: _governorCategoryBySpotName(),
                       categoryNamesByKey: _governorCategoryNamesByKey(),
+                      printScopeLabel: 'Misamis Occidental',
+                      includeExtraPrintRanking: true,
+                      extraPrintRankingTitle: 'Most visited spots',
+                      extraPrintRanking: [
+                        for (final spot in _analyticsTopSpots.take(8))
+                          (
+                            name: spot['name']?.toString() ?? 'Spot',
+                            count: spot['visits'] is int
+                                ? spot['visits'] as int
+                                : 0,
+                          ),
+                      ],
                     ),
                     const SizedBox(height: 22),
                     _buildAnalyticsSectionLabel(

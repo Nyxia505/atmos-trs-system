@@ -885,6 +885,19 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    /// Exact-email existence only (no list). Login uses this because Auth
+    /// returns the same error for a missing account and a wrong password.
+    match /login_emails/{emailId} {
+      allow get: if true;
+      allow list: if false;
+      allow create, update: if isSignedIn()
+        && request.auth.token.email != null
+        && request.auth.token.email.lower() == emailId.lower()
+        && request.resource.data.keys().hasOnly(['registered'])
+        && request.resource.data.registered == true;
+      allow delete: if false;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

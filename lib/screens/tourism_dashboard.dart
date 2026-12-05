@@ -4963,7 +4963,7 @@ class _LguDashboardState extends State<LguDashboard>
         AtmosTableColumn('Tourist ID', flex: 3, minWidth: 200),
         AtmosTableColumn('Location', flex: 3, minWidth: 160),
         AtmosTableColumn('Time', flex: 2, minWidth: 140),
-        AtmosTableColumn('Actions', minWidth: 96, align: Alignment.center),
+        AtmosTableColumn('Details', minWidth: 96, align: Alignment.center),
       ],
       rows: [
         for (final c in checkIns)
@@ -4992,7 +4992,7 @@ class _LguDashboardState extends State<LguDashboard>
                   child: const Padding(
                     padding: EdgeInsets.all(8),
                     child: Icon(
-                      Icons.visibility_rounded,
+                      Icons.article_outlined,
                       color: _primaryOrange,
                       size: 20,
                     ),
@@ -7982,7 +7982,7 @@ class _LguDashboardState extends State<LguDashboard>
         AtmosTableColumn('Date', minWidth: 120),
         AtmosTableColumn('Time', minWidth: 110),
         AtmosTableColumn('Visits', minWidth: 80, align: Alignment.center),
-        AtmosTableColumn('Actions', minWidth: 72, align: Alignment.center),
+        AtmosTableColumn('Details', minWidth: 72, align: Alignment.center),
       ],
       rows: [
         for (final t in sorted)
@@ -8054,10 +8054,10 @@ class _LguDashboardState extends State<LguDashboard>
               ),
               IconButton(
                 onPressed: () => _showTouristDetailsDialog(t),
-                icon: const Icon(Icons.visibility_rounded, color: Color(0xFF0EA5E9), size: 20),
+                icon: const Icon(Icons.article_outlined, color: _primaryOrange, size: 20),
                 tooltip: 'View Details',
                 style: IconButton.styleFrom(
-                  backgroundColor: const Color(0xFF0EA5E9).withValues(alpha: 0.1),
+                  backgroundColor: _primaryOrange.withValues(alpha: 0.1),
                 ),
               ),
             ];
@@ -8552,6 +8552,9 @@ class _LguDashboardState extends State<LguDashboard>
               categoryBySpotId: _analyticsCategoryBySpotId(),
               categoryBySpotName: _analyticsCategoryBySpotName(),
               categoryNamesByKey: _analyticsCategoryNamesByKey(),
+              municipalityId: _storedMunicipalityId,
+              municipalityScoped: true,
+              printScopeLabel: city,
             ),
           ],
       ),

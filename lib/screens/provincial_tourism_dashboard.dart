@@ -29,7 +29,11 @@ import 'package:atmos_trs_system/widgets/optaca_alerts_quality_panel.dart';
 import 'package:atmos_trs_system/widgets/optaca_establishment_review_panel.dart';
 import 'package:atmos_trs_system/widgets/optaca_stakeholder_reports_panel.dart';
 import 'package:atmos_trs_system/widgets/optaca_trip_planner_catalog.dart';
+import 'package:atmos_trs_system/utils/analytics_graphs_pdf.dart';
+import 'package:atmos_trs_system/utils/visit_analytics.dart';
 import 'package:atmos_trs_system/widgets/report_export_preview.dart';
+import 'package:atmos_trs_system/widgets/tourism_analytics_report.dart';
+import 'package:atmos_trs_system/widgets/tourism_dss_panel.dart';
 import 'package:atmos_trs_system/widgets/ui_skeleton.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -797,6 +801,25 @@ class _ProvincialTourismDashboardState extends State<ProvincialTourismDashboard>
     );
   }
 
+  void _openOverviewReport() {
+    final snapshot = VisitAnalyticsSnapshot.build(
+      checkIns: _checkIns,
+      tourists: _tourists,
+      range: _selectedTimeFilter,
+    );
+    showTourismAnalyticsReport(
+      context,
+      TourismAnalyticsReportData(
+        scope: 'Misamis Occidental',
+        period: tourismReportPeriodLabel(_selectedTimeFilter),
+        snapshot: snapshot,
+        rankingTitle: 'Municipality ranking',
+        ranking: snapshot.municipalities,
+        fileName: analyticsGraphFileName('Misamis Occidental'),
+      ),
+    );
+  }
+
   // ─── Dashboard ───────────────────────────────────────────────
   Widget _buildDashboardTab() {
     final period = _periodCheckIns;
@@ -839,6 +862,16 @@ class _ProvincialTourismDashboardState extends State<ProvincialTourismDashboard>
               ],
             ),
             _timeFilters(),
+            OutlinedButton.icon(
+              onPressed: _openOverviewReport,
+              icon: const Icon(Icons.print_outlined, size: 16),
+              label: const Text('Print graphs'),
+              style: OutlinedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              ),
+            ),
           ],
         ),
         const SizedBox(height: 16),
@@ -1846,6 +1879,12 @@ class _ProvincialTourismDashboardState extends State<ProvincialTourismDashboard>
             _statChip('Returning', '${ret.returning}'),
             _statChip('First-time', '${ret.firstTimers}'),
           ],
+        ),
+        const SizedBox(height: 14),
+        TourismDssPanel(
+          checkIns: _checkIns,
+          tourists: _tourists,
+          range: _selectedTimeFilter,
         ),
         const SizedBox(height: 14),
         _panel(

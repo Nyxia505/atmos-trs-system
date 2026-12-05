@@ -15,6 +15,7 @@ import 'package:atmos_trs_system/services/registration_rollback_service.dart';
 import 'package:atmos_trs_system/services/tourist_activity_firestore_sync.dart';
 import 'package:atmos_trs_system/services/tourist_registration_service.dart';
 import 'package:atmos_trs_system/services/user_activity_service.dart';
+import 'package:atmos_trs_system/services/login_email_registry.dart';
 import 'package:atmos_trs_system/services/user_directory_service.dart';
 import 'package:atmos_trs_system/utils/email_utils.dart';
 
@@ -92,6 +93,10 @@ class RegistrationCompletionService {
     final uid = cred.user?.uid;
     if (uid == null || uid.isEmpty) {
       throw StateError('Auth user id missing after createUser.');
+    }
+    unawaited(LoginEmailRegistry.markRegistered(authEmail));
+    if (contactEmail.isNotEmpty && contactEmail != authEmail) {
+      unawaited(LoginEmailRegistry.markRegistered(contactEmail));
     }
 
     final user = cred.user!;

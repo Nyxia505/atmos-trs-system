@@ -4,8 +4,11 @@ import 'package:atmos_trs_system/features/governor/widgets/charts/governor_arriv
 import 'package:atmos_trs_system/features/governor/widgets/charts/governor_donut_chart.dart';
 import 'package:atmos_trs_system/features/governor/widgets/governor_chart_card.dart';
 import 'package:atmos_trs_system/features/governor/widgets/governor_city_ranking_list.dart';
+import 'package:atmos_trs_system/utils/analytics_graphs_pdf.dart';
 import 'package:atmos_trs_system/utils/checkin_visitor_count.dart';
 import 'package:atmos_trs_system/utils/visit_analytics.dart';
+import 'package:atmos_trs_system/widgets/tourism_analytics_report.dart';
+import 'package:atmos_trs_system/widgets/tourism_dss_panel.dart';
 import 'package:flutter/material.dart';
 
 /// Arrivals, categories, gender, age, residency, and rankings from check-ins.
@@ -20,6 +23,12 @@ class VisitAnalyticsBoard extends StatefulWidget {
     this.categoryBySpotId = const {},
     this.categoryBySpotName = const {},
     this.categoryNamesByKey = const {},
+    this.municipalityId,
+    this.municipalityScoped = false,
+    this.printScopeLabel = '',
+    this.includeExtraPrintRanking = false,
+    this.extraPrintRanking = const [],
+    this.extraPrintRankingTitle = 'Most visited spots',
   });
 
   final List<Map<String, dynamic>> checkIns;
@@ -39,12 +48,29 @@ class VisitAnalyticsBoard extends StatefulWidget {
   /// Category id or slug → display name (built-in and LGU-created).
   final Map<String, String> categoryNamesByKey;
 
+  /// LGU hotel-register notes. Empty on the provincial and Governor boards.
+  final String? municipalityId;
+
+  /// True for an LGU so hotel notes wait for [municipalityId].
+  final bool municipalityScoped;
+
+  /// Office name printed above the charts. Empty uses a generic title.
+  final String printScopeLabel;
+
+  /// When true, the printout also includes [extraPrintRanking].
+  final bool includeExtraPrintRanking;
+
+  /// Extra ranking already shown outside this board (Governor spot chart).
+  final List<({String name, int count})> extraPrintRanking;
+  final String extraPrintRankingTitle;
+
   @override
   State<VisitAnalyticsBoard> createState() => _VisitAnalyticsBoardState();
 }
 
 class _VisitAnalyticsBoardState extends State<VisitAnalyticsBoard> {
   String _range = 'This Month';
+  List<AnalyticsGraphNote> _printNotes = const [];
 
   @override
   Widget build(BuildContext context) {
@@ -71,10 +97,44 @@ class _VisitAnalyticsBoardState extends State<VisitAnalyticsBoard> {
         final age = _ageCard(snapshot);
         final residency = _residencyCard(snapshot);
         final ranks = _rankingCard(rankingTitle, ranking);
+        final recommendations = TourismDssPanel(
+          checkIns: widget.checkIns,
+          tourists: widget.tourists,
+          parseTime: widget.parseTime,
+          range: _range,
+          rankSpots: widget.rankSpots,
+          municipalityId: widget.municipalityId,
+          municipalityScoped: widget.municipalityScoped,
+          onHints: (hints) {
+            final notes = [
+              for (final hint in hints) AnalyticsGraphNote(hint.title, hint.detail),
+            ];
+            if (_sameNotes(notes, _printNotes)) return;
+            setState(() => _printNotes = notes);
+          },
+        );
+        final printButton = Align(
+          alignment: Alignment.centerRight,
+          child: OutlinedButton.icon(
+            onPressed: () => showTourismAnalyticsReport(
+              context,
+              _reportData(snapshot, rankingTitle, ranking),
+            ),
+            icon: const Icon(Icons.print_outlined, size: 16),
+            label: const Text('Print graphs'),
+            style: OutlinedButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+            ),
+          ),
+        );
 
         if (!wide) {
           return Column(
             children: [
+              printButton,
+              const SizedBox(height: 8),
               SizedBox(height: 280, child: arrivals),
               const SizedBox(height: 12),
               SizedBox(height: 280, child: categories),
@@ -86,12 +146,16 @@ class _VisitAnalyticsBoardState extends State<VisitAnalyticsBoard> {
               SizedBox(height: 280, child: residency),
               const SizedBox(height: 12),
               SizedBox(height: 300, child: ranks),
+              const SizedBox(height: 12),
+              recommendations,
             ],
           );
         }
 
         return Column(
           children: [
+            printButton,
+            const SizedBox(height: 8),
             SizedBox(
               height: 300,
               child: Row(
@@ -119,9 +183,39 @@ class _VisitAnalyticsBoardState extends State<VisitAnalyticsBoard> {
                 ],
               ),
             ),
+            const SizedBox(height: 12),
+            recommendations,
           ],
         );
       },
+    );
+  }
+
+  bool _sameNotes(List<AnalyticsGraphNote> a, List<AnalyticsGraphNote> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].title != b[i].title || a[i].detail != b[i].detail) return false;
+    }
+    return true;
+  }
+
+  TourismAnalyticsReportData _reportData(
+    VisitAnalyticsSnapshot snapshot,
+    String rankingTitle,
+    List<({String name, int count})> ranking,
+  ) {
+    final scope = widget.printScopeLabel.trim().isEmpty ? 'ATMOS TRS' : widget.printScopeLabel.trim();
+    return TourismAnalyticsReportData(
+      scope: scope,
+      period: tourismReportPeriodLabel(_range),
+      snapshot: snapshot,
+      rankingTitle: rankingTitle,
+      ranking: ranking,
+      includeExtraRanking: widget.includeExtraPrintRanking,
+      extraRankingTitle: widget.extraPrintRankingTitle,
+      extraRanking: widget.extraPrintRanking,
+      recommendations: _printNotes,
+      fileName: analyticsGraphFileName(scope),
     );
   }
 

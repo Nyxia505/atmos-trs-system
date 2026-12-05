@@ -9,7 +9,9 @@ import 'package:atmos_trs_system/widgets/chart_transition.dart';
 import 'package:atmos_trs_system/widgets/establishment_dash_tokens.dart';
 import 'package:atmos_trs_system/widgets/establishment_dashboard_components.dart';
 import 'package:atmos_trs_system/widgets/atmos_table_kit.dart';
+import 'package:atmos_trs_system/utils/analytics_graphs_pdf.dart';
 import 'package:atmos_trs_system/widgets/establishment_dss_charts.dart';
+import 'package:atmos_trs_system/widgets/print_graphs_button.dart';
 
 /// Insights (decision support) from the hotel's DOT DAE-1B register.
 ///
@@ -98,6 +100,153 @@ class _EstablishmentInsightsBoardState extends State<EstablishmentInsightsBoard>
     );
   }
 
+  AnalyticsGraphsPrint _graphPrint(AeRegisterInsights a) {
+    final hasRooms = _rooms && a.totalRooms > 0;
+    final elapsed = a.daily.take(a.daysElapsed).toList();
+    final history = a.history;
+    final name = widget.profile.aeName.trim().isEmpty ? 'Establishment' : widget.profile.aeName.trim();
+    final municipality = widget.profile.municipality.trim();
+    return AnalyticsGraphsPrint(
+      scope: municipality.isEmpty ? name : '$name, $municipality',
+      period: '${AeSheetKit.monthName(a.month)} ${a.year}',
+      fileName: analyticsGraphFileName(name),
+      recommendations: [
+        for (final hint in a.hints) AnalyticsGraphNote(hint.title, hint.body),
+      ],
+      charts: [
+        AnalyticsGraphChart(
+          title: hasRooms ? 'Daily occupancy' : 'Daily guests',
+          suffix: hasRooms ? '%' : '',
+          labels: [for (final day in elapsed) '${day.day}'],
+          series: [
+            AnalyticsGraphSeries(
+              hasRooms ? 'Occupancy' : 'Guests',
+              [
+                for (final day in elapsed)
+                  hasRooms ? (day.occupancyRate ?? 0) * 100 : day.guestNights.toDouble(),
+              ],
+            ),
+          ],
+        ),
+        AnalyticsGraphChart(
+          title: 'Weekday pattern',
+          suffix: hasRooms ? '%' : '',
+          labels: AeRegisterInsightsBuilder.weekdayShort,
+          series: [
+            AnalyticsGraphSeries(
+              hasRooms ? 'Occupancy' : 'Guests',
+              hasRooms ? a.weekdayOccupancyPct : a.weekdayGuests,
+            ),
+          ],
+        ),
+        AnalyticsGraphChart(
+          title: hasRooms ? 'Occupancy by month' : 'Guests by month',
+          suffix: hasRooms ? '%' : '',
+          labels: [for (final point in history) point.label],
+          series: [
+            AnalyticsGraphSeries(
+              hasRooms ? 'Occupancy' : 'Guests',
+              [
+                for (final point in history)
+                  hasRooms ? (point.occupancyPct ?? 0) : point.totals.checkIns.toDouble(),
+              ],
+            ),
+          ],
+        ),
+        if (hasRooms)
+          AnalyticsGraphChart(
+            title: 'Length of stay & party size',
+            labels: [for (final point in history) point.label],
+            series: [
+              AnalyticsGraphSeries('ALOS (nights)', [for (final point in history) point.totals.alos ?? 0]),
+              AnalyticsGraphSeries(
+                'Persons / room',
+                [for (final point in history) point.totals.avgPersonsPerRoom ?? 0],
+              ),
+            ],
+          )
+        else
+          AnalyticsGraphChart(
+            title: 'Guests by residence',
+            labels: [for (final point in history) point.label],
+            series: [
+              AnalyticsGraphSeries(
+                'Domestic',
+                [for (final point in history) point.totals.domesticArrivals.toDouble()],
+              ),
+              AnalyticsGraphSeries(
+                'Foreign',
+                [for (final point in history) point.totals.foreignArrivals.toDouble()],
+              ),
+            ],
+          ),
+        AnalyticsGraphChart(
+          title: 'Residence mix',
+          labels: const ['PH residents', 'Foreign', 'Overseas Filipinos', 'Unspecified'],
+          series: [
+            AnalyticsGraphSeries('Arrivals', [
+              a.totals.domesticArrivals.toDouble(),
+              a.totals.foreignArrivals.toDouble(),
+              a.totals.overseasFilipinoArrivals.toDouble(),
+              a.totals.unknownArrivals.toDouble(),
+            ]),
+          ],
+        ),
+        AnalyticsGraphChart(
+          title: 'Guest sex mix',
+          labels: const ['Male', 'Female'],
+          series: [
+            AnalyticsGraphSeries('Arrivals', [
+              a.totals.maleArrivals.toDouble(),
+              a.totals.femaleArrivals.toDouble(),
+            ]),
+          ],
+        ),
+        if (hasRooms)
+          AnalyticsGraphChart(
+            title: 'Room ranking',
+            labels: [for (final room in a.rooms.take(8)) 'Room ${room.roomNo}'],
+            series: [
+              AnalyticsGraphSeries('Nights', [for (final room in a.rooms.take(8)) room.nights.toDouble()]),
+            ],
+          ),
+        AnalyticsGraphChart(
+          title: 'Sales by month',
+          suffix: '₱',
+          labels: [for (final point in history) point.label],
+          series: [
+            AnalyticsGraphSeries('Sales', [for (final point in history) point.totals.grandTotalSales]),
+          ],
+        ),
+        if (hasRooms)
+          AnalyticsGraphChart(
+            title: 'ADR & RevPAR (₱)',
+            suffix: '₱',
+            labels: [for (final point in history) point.label],
+            series: [
+              AnalyticsGraphSeries('ADR', [for (final point in history) point.adr ?? 0]),
+              AnalyticsGraphSeries('RevPAR', [for (final point in history) point.revpar ?? 0]),
+            ],
+          )
+        else
+          AnalyticsGraphChart(
+            title: 'Spend per guest (₱)',
+            suffix: '₱',
+            labels: [for (final point in history) point.label],
+            series: [
+              AnalyticsGraphSeries(
+                'Spend / guest',
+                [
+                  for (final point in history)
+                    point.totals.checkIns > 0 ? point.totals.grandTotalSales / point.totals.checkIns : 0,
+                ],
+              ),
+            ],
+          ),
+      ],
+    );
+  }
+
   Widget _monthPicker(List<AeMonthlyReport> reports) {
     final now = DateTime.now();
     final keys = <int>{
@@ -155,6 +304,8 @@ class _EstablishmentInsightsBoardState extends State<EstablishmentInsightsBoard>
                   style: AeDashTokens.section(size: 14),
                 ),
               ),
+              PrintGraphsButton(document: () => _graphPrint(a)),
+              const SizedBox(width: 8),
               _monthPicker(reports),
             ],
           ),

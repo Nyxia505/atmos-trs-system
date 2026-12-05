@@ -8,6 +8,7 @@ import 'package:atmos_trs_system/config/session_storage.dart';
 import 'package:atmos_trs_system/utils/email_utils.dart';
 import 'package:atmos_trs_system/utils/logo_utils.dart';
 import 'package:atmos_trs_system/utils/firebase_client_blocked_message.dart';
+import 'package:atmos_trs_system/services/login_email_registry.dart';
 import 'package:atmos_trs_system/services/login_flow_service.dart';
 import 'package:atmos_trs_system/services/auth_service.dart';
 import 'package:atmos_trs_system/services/user_directory_service.dart';
@@ -252,6 +253,7 @@ class _LoginScreenState extends State<LoginScreen> {
         email: email,
         password: password,
       );
+      unawaited(LoginEmailRegistry.markRegistered(email));
       final uid = userCredential.user?.uid;
       if (uid == null) {
         setState(() => _isLoading = false);
@@ -404,8 +406,17 @@ class _LoginScreenState extends State<LoginScreen> {
       if (!mounted) return;
       final staffByEmail = SessionStorage.getRoleFromEmail(email);
       final isStaffEmail = SessionStorage.isStaffRole(staffByEmail);
-      var directoryProfileKnown = false;
-      if (!isStaffEmail) {
+      final code = _normalizeAuthErrorCode(e.code);
+      final rawLower = (e.message ?? '').toLowerCase();
+      final collapsedCredential = code == 'invalid-credential' ||
+          code == 'invalid-login-credentials' ||
+          (rawLower.contains('incorrect') && rawLower.contains('malformed'));
+      bool? authEmailRegistered;
+      if (!isStaffEmail && collapsedCredential) {
+        authEmailRegistered = await LoginEmailRegistry.isRegistered(email);
+      }
+      var directoryProfileKnown = authEmailRegistered == true;
+      if (!isStaffEmail && authEmailRegistered == null) {
         try {
           directoryProfileKnown =
               await UserDirectoryService.getProfileByEmail(email) != null;
@@ -417,6 +428,7 @@ class _LoginScreenState extends State<LoginScreen> {
         e,
         directoryProfileKnown: directoryProfileKnown,
         isStaffEmail: isStaffEmail,
+        authEmailRegistered: authEmailRegistered,
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -534,15 +546,33 @@ class _LoginScreenState extends State<LoginScreen> {
     return code.replaceAll(RegExp(r'^firebase_auth/', caseSensitive: false), '').trim().replaceAll('_', '-').toLowerCase();
   }
 
+  /// Firebase Auth returns the same `invalid-credential` for a missing account and a
+  /// wrong password. [authEmailRegistered] is the Auth lookup (true = account exists).
+  static const String _wrongPasswordMessage =
+      'Your password is incorrect. Please try again.';
+
+  /// Missing account only when the email registry says it was never signed up.
+  /// A known account, or a lookup we could not finish, must not use that copy.
+  bool _credentialFailureIsMissingAccount({
+    required bool isStaffEmail,
+    required bool directoryProfileKnown,
+    required bool? authEmailRegistered,
+  }) {
+    if (isStaffEmail || directoryProfileKnown || authEmailRegistered != false) {
+      return false;
+    }
+    return true;
+  }
+
   /// Clear messages for common Firebase Auth failures (Auth is separate from Firestore data).
   ///
-  /// [directoryProfileKnown]: optional Firestore `users` hit for this email. When Auth returns
-  /// collapsed `invalid-credential` and the directory has no tourist/staff doc, we prefer
-  /// "The email is not registered" (Fleximart-style). Staff emails skip that heuristic.
+  /// [directoryProfileKnown]: optional Firestore `users` hit for this email.
+  /// [authEmailRegistered]: Auth account exists (`true`), does not (`false`), or unknown.
   String _loginErrorMessage(
     FirebaseAuthException e, {
     bool directoryProfileKnown = false,
     bool isStaffEmail = false,
+    bool? authEmailRegistered,
   }) {
     final raw = e.message?.trim();
     if (looksLikeGoogleFirebaseClientBlocked(raw)) {
@@ -565,24 +595,31 @@ class _LoginScreenState extends State<LoginScreen> {
     if (code == 'user-not-found') {
       return 'The email is not registered';
     }
-    if (code == 'wrong-password' ||
-        code == 'invalid-credential' ||
-        code == 'invalid-login-credentials' ||
-        code == 'invalid-password') {
-      // Newer Firebase often collapses missing-user + bad-password into invalid-credential.
-      if (!isStaffEmail && !directoryProfileKnown) {
+    if (code == 'wrong-password' || code == 'invalid-password') {
+      return _wrongPasswordMessage;
+    }
+    if (code == 'invalid-credential' || code == 'invalid-login-credentials') {
+      // Newer Firebase collapses a missing account and a bad password into one code.
+      if (_credentialFailureIsMissingAccount(
+        isStaffEmail: isStaffEmail,
+        directoryProfileKnown: directoryProfileKnown,
+        authEmailRegistered: authEmailRegistered,
+      )) {
         return 'The email is not registered';
       }
-      return 'Wrong password';
+      return _wrongPasswordMessage;
     }
     // Native message wording (often not surfaced as Dart `code`).
     final msgLower = raw?.toLowerCase() ?? '';
-    if (msgLower.contains('incorrect') &&
-        msgLower.contains('malformed')) {
-      if (!isStaffEmail && !directoryProfileKnown) {
+    if (msgLower.contains('incorrect') && msgLower.contains('malformed')) {
+      if (_credentialFailureIsMissingAccount(
+        isStaffEmail: isStaffEmail,
+        directoryProfileKnown: directoryProfileKnown,
+        authEmailRegistered: authEmailRegistered,
+      )) {
         return 'The email is not registered';
       }
-      return 'Wrong password';
+      return _wrongPasswordMessage;
     }
     if (raw != null && raw.isNotEmpty) return raw;
     return 'Login failed (${e.code}).';

@@ -151,7 +151,9 @@ class VisitAnalyticsSnapshot {
         final ageAsOf = when != null ? manilaWallClock(when) : manilaNow(clock);
         final age = _ageYears(_profileForAge(unit, profiles), ageAsOf);
         final bucket = _ageBucket(age);
-        if (bucket == null || sex == null) continue;
+        // A known age still counts when sex was not recorded. Dropping it left
+        // the age chart empty while arrivals and gender (from other people) showed.
+        if (bucket == null) continue;
         final current = ages[bucket]!;
         if (sex == 'Male') {
           ages[bucket] = (
@@ -211,12 +213,12 @@ Map<String, Map<String, dynamic>> _profilesByUid(
   List<Map<String, dynamic>> tourists,
 ) {
   final out = <String, Map<String, dynamic>>{};
-  for (final tourist in tourists) {
-    for (final key in ['id', 'uid', 'userId', 'user_id']) {
-      final id = tourist[key]?.toString().trim() ?? '';
-      if (id.isNotEmpty) out[id] = tourist;
+    for (final tourist in tourists) {
+      for (final key in ['id', 'uid', 'userId', 'user_id', 'firebaseUid']) {
+        final id = tourist[key]?.toString().trim() ?? '';
+        if (id.isNotEmpty) out[id] = tourist;
+      }
     }
-  }
   return out;
 }
 
@@ -235,9 +237,19 @@ Map<String, dynamic>? _profileForAge(
   CheckInVisitorUnit unit,
   Map<String, Map<String, dynamic>> profiles,
 ) {
+  Map<String, dynamic>? usable(Map<String, dynamic>? profile) {
+    if (profile == null || _ageYears(profile, DateTime.now()) == null) return null;
+    return profile;
+  }
+
   final uid = unit.uid;
-  if (uid != null && profiles.containsKey(uid)) return profiles[uid];
-  if (!unit.isProxy && unit.profile['dateOfBirth'] != null) return unit.profile;
+  if (uid != null) {
+    final fromDirectory = usable(profiles[uid]);
+    if (fromDirectory != null) return fromDirectory;
+  }
+  // Directory row can exist without a readable birth date. The check-in
+  // snapshot (`touristDateOfBirth`) is the same person.
+  if (!unit.isProxy) return usable(unit.profile);
   return null;
 }
 
@@ -261,16 +273,46 @@ String? _ageBucket(int? age) {
 
 int? _ageYears(Map<String, dynamic>? profile, DateTime now) {
   if (profile == null) return null;
-  final dob = profile['dateOfBirth']?.toString().trim() ?? '';
-  if (dob.isEmpty) return null;
-  final birth = DateTime.tryParse(dob);
+  final stored = profile['age'];
+  if (stored is int && stored >= 0 && stored <= 120) return stored;
+  if (stored is num) {
+    final age = stored.round();
+    if (age >= 0 && age <= 120) return age;
+  }
+  final birth = _parseBirthDate(
+    profile['dateOfBirth'] ?? profile['birthDate'] ?? profile['dob'] ?? profile['birthday'],
+  );
   if (birth == null) return null;
   var age = now.year - birth.year;
   if (now.month < birth.month ||
       (now.month == birth.month && now.day < birth.day)) {
     age--;
   }
+  if (age < 0 || age > 120) return null;
   return age;
+}
+
+/// Firestore may store a birth date as text, a [DateTime], or a Timestamp.
+DateTime? _parseBirthDate(Object? raw) {
+  if (raw == null) return null;
+  if (raw is DateTime) return raw;
+  try {
+    final dynamic value = raw;
+    final dated = value.toDate();
+    if (dated is DateTime) return dated;
+  } catch (_) {}
+  final text = raw.toString().trim();
+  if (text.isEmpty) return null;
+  final parsed = DateTime.tryParse(text);
+  if (parsed != null) return parsed;
+  final parts = RegExp(r'^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$').firstMatch(text);
+  if (parts == null) return null;
+  final a = int.parse(parts.group(1)!);
+  final b = int.parse(parts.group(2)!);
+  final year = int.parse(parts.group(3)!);
+  if (a > 12) return DateTime(year, b, a);
+  if (b > 12) return DateTime(year, a, b);
+  return DateTime(year, a, b);
 }
 
 String? _originLabel(CheckInVisitorUnit unit) {
