@@ -2479,8 +2479,7 @@ class _LandingPageState extends State<LandingPage> {
   void _onExperienceCardTap(int index) {
     final preview = switch (index) {
       0 => _vrTourPreview,
-      1 => _tripPlannerPreview,
-      _ => _qrCheckInPreview,
+      _ => _tripPlannerPreview,
     };
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     showGeneralDialog<void>(
@@ -2547,19 +2546,6 @@ class _LandingPageState extends State<LandingPage> {
       return;
     }
     _navigateToLoginForFeature(returnFeature: LoginRouteArgs.featureItinerary);
-  }
-
-  void _openExperienceQrCheckIn() {
-    _pauseHeroVideoForAuthNavigation();
-    if (_isLoggedIn) {
-      unawaited(_openUserApp(initialIndex: 2));
-      return;
-    }
-    Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => const ScanTabPage(guestMode: true),
-      ),
-    );
   }
 
   void _showApkDownloadMessage(String message) {
@@ -3046,14 +3032,6 @@ class _LandingPageState extends State<LandingPage> {
     aspect: 851 / 1848,
   );
 
-  static const _ExperiencePreview _qrCheckInPreview = _ExperiencePreview(
-    title: 'QR Check-in',
-    explanation:
-        'This is the ATMOS TRS Scan screen: align the spot QR inside the frame. Check-in works only at the tourist spot, with location on.',
-    assets: ['assets/mockup/qr_check_in.png'],
-    aspect: 233 / 466,
-  );
-
   Widget _buildChooseYourExperienceSection({bool viewport = false}) {
     return Stack(
       children: [
@@ -3089,24 +3067,13 @@ class _LandingPageState extends State<LandingPage> {
                     phoneHeight: phoneHeight,
                     info: _experienceTripPlannerCard(),
                   );
-                  final qrCheckIn = _experienceModule(
-                    index: 2,
-                    phoneHeight: phoneHeight,
-                    info: _experienceQrCheckInCard(),
-                  );
                   if (width >= 980) {
-                    return Column(
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(child: virtualTour),
-                            const SizedBox(width: 18),
-                            Expanded(child: tripPlanner),
-                          ],
-                        ),
-                        const SizedBox(height: 18),
-                        qrCheckIn,
+                        Expanded(child: virtualTour),
+                        const SizedBox(width: 18),
+                        Expanded(child: tripPlanner),
                       ],
                     );
                   }
@@ -3115,8 +3082,6 @@ class _LandingPageState extends State<LandingPage> {
                       virtualTour,
                       const SizedBox(height: 18),
                       tripPlanner,
-                      const SizedBox(height: 18),
-                      qrCheckIn,
                     ],
                   );
                 },
@@ -3194,13 +3159,11 @@ class _LandingPageState extends State<LandingPage> {
   Widget _experiencePhone({required int index, required double height}) {
     final asset = switch (index) {
       0 => 'assets/mockup/vr tour.png',
-      1 => 'assets/mockup/Trip planner.png',
-      _ => 'assets/mockup/qr_check_in.png',
+      _ => 'assets/mockup/Trip planner.png',
     };
     final aspect = switch (index) {
       0 => 878 / 1791,
-      1 => 851 / 1848,
-      _ => 233 / 466,
+      _ => 851 / 1848,
     };
     return _ExperienceEntrance(
       delay: Duration(milliseconds: 80 + index * 90),
@@ -3255,28 +3218,6 @@ class _LandingPageState extends State<LandingPage> {
           buttonLabel: 'Plan Your Trip',
           highlighted: _highlightExperienceSection,
           onPressed: _openExperienceTripPlanner,
-      ),
-    );
-  }
-
-  Widget _experienceQrCheckInCard() {
-    return _ExperienceEntrance(
-      delay: const Duration(milliseconds: 300),
-      child: _ExperienceGlassCard(
-        embedded: true,
-        icon: Icons.qr_code_scanner_rounded,
-        title: 'QR Check-in',
-        body:
-            'Scan the official spot QR when you arrive. Keep location on — check-in works only at the tourist spot.',
-        points: const [
-          'Align the QR inside the frame',
-          'Scan the spot poster',
-          'Location confirms you are there',
-          'Oroquieta City Plaza and other spots',
-        ],
-        buttonLabel: 'Scan to Check In',
-        highlighted: _highlightExperienceSection,
-        onPressed: _openExperienceQrCheckIn,
       ),
     );
   }
