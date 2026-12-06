@@ -18,6 +18,7 @@ class GovernorGlassHeader extends StatelessWidget {
     this.compact = false,
     this.leading,
     this.showConceptMeta = true,
+    this.fill,
   });
 
   /// Large bold name / page title (e.g. "Governor").
@@ -40,6 +41,9 @@ class GovernorGlassHeader extends StatelessWidget {
   final bool compact;
   final Widget? leading;
   final bool showConceptMeta;
+
+  /// Solid orange behind the title. Null keeps the gradient header.
+  final Color? fill;
 
   static const _weekdays = [
     'Monday',
@@ -86,11 +90,14 @@ class GovernorGlassHeader extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            const DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: GovernorDashboardTokens.headerGradient,
+            if (fill != null)
+              ColoredBox(color: fill!)
+            else
+              const DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: GovernorDashboardTokens.headerGradient,
+                ),
               ),
-            ),
             Positioned(
               right: -40,
               top: -30,

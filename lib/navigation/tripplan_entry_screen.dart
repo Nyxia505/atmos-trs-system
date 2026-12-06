@@ -14,6 +14,7 @@ import 'package:atmos_trs_system/widgets/optaca_alerts_quality_panel.dart';
 import 'package:atmos_trs_system/widgets/optaca_accounts_panel.dart';
 import 'package:atmos_trs_system/widgets/optaca_establishment_review_panel.dart';
 import 'package:atmos_trs_system/utils/dot_report_entity_scope.dart';
+import 'package:atmos_trs_system/widgets/office_events_board.dart';
 import 'package:atmos_trs_system/widgets/optaca_portal_dot_reports.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -64,6 +65,7 @@ class _TripPlanEntryScreenState extends State<TripPlanEntryScreen> {
         return true;
       };
       _bindOfficialDotReports();
+      TripPlanHostBridge.eventsPostsPage = (_) => const OfficeEventsBoard();
       TripPlanHostBridge.openDebugDataHub = (ctx) {
         LguDebugDataDialogs.openHub(
           context: ctx,
@@ -175,6 +177,7 @@ class _TripPlanEntryScreenState extends State<TripPlanEntryScreen> {
     TripPlanHostBridge.alertsQualityPanel = null;
     TripPlanHostBridge.lguAccountManagementPanel = null;
     TripPlanHostBridge.establishmentReviewPanel = null;
+    TripPlanHostBridge.eventsPostsPage = null;
     TripPlanHostBridge.isHostCatalogAdmin = null;
     super.dispose();
   }

@@ -3456,6 +3456,7 @@ async function deleteAllTouristRoleUsers() {
 }
 
 const LANDING_STATS_TTL_MS = 10 * 60 * 1000;
+const LANDING_STATS_CACHE_VERSION = 2;
 const LANDING_STATS_DOC = 'public_stats/landing';
 const LANDING_STAT_MEMBERS = 'landing_stat_members';
 let landingStatsCache = null;
@@ -3477,15 +3478,151 @@ function isLandingDummyTourist(id, t) {
   return false;
 }
 
-function isLandingCountableSpot(s) {
-  const status = String(s.status || '').trim().toLowerCase();
-  return status !== 'deleted' && status !== 'removed' && status !== 'archived';
+function landingMunicipalityId(s) {
+  let mid = String(s.municipalityId || s.municipality_id || '').trim().toLowerCase();
+  if (mid === 'ozamis') mid = 'ozamiz';
+  if (Object.prototype.hasOwnProperty.call(MUNICIPALITY_DISPLAY_NAMES, mid)) {
+    return mid;
+  }
+  const name = String(s.municipality || s.municipalityName || s.city || '')
+    .trim()
+    .toLowerCase();
+  if (name === 'ozamiz city') return 'ozamiz';
+  for (const [id, display] of Object.entries(MUNICIPALITY_DISPLAY_NAMES)) {
+    if (String(display).trim().toLowerCase() === name) return id;
+  }
+  return '';
 }
 
-function spotHasPublicVrTour(s) {
-  if (s.hasVR === true) return true;
-  const link = String(s.vr_link || s.vrLink || '').trim();
-  return link.length > 0;
+/** Active/published spots in one of the 17 Misamis Occidental LGUs. */
+function isLandingCountableSpot(s) {
+  const status = String(s.status || s.Status || '').trim().toLowerCase();
+  const active = !status || status === 'active' || status === 'published';
+  return active && landingMunicipalityId(s) !== '';
+}
+
+function landingRawVrLink(s) {
+  for (const key of ['vr_link', 'vrLink', 'vrTourUrl', 'vrUrl', 'vr_url']) {
+    const value = String(s[key] || '').trim();
+    if (value) return value;
+  }
+  return '';
+}
+
+function isLandingTiinyOwnerPreview(url) {
+  try {
+    const parsed = new URL(String(url || '').trim());
+    return parsed.host === 'tiiny.host' && parsed.pathname.startsWith('/manage');
+  } catch (_) {
+    return false;
+  }
+}
+
+const LANDING_KNOWN_VR_IDS = [
+  'oroquieta_city_boulevard_and_peoples_park',
+  'oroquieta_kenjelo_farm_resort',
+  'jimenez_st_john_the_baptist_church',
+  'clarin_suman_capital',
+  'ozamiz_cotta_fort_shrine',
+];
+
+const LANDING_PLAZA_VR_IDS = new Set([
+  'oro-4',
+  'oroquieta_city',
+  'oroquieta_city_plaza',
+  'oroquieta_plaza',
+  'oroquieta_city_boulevard_and_peoples_park',
+  'oroquieta-city-plaza',
+]);
+const LANDING_KENJELO_VR_IDS = new Set([
+  'oroquieta_kenjelo_farm_resort',
+  'kenjelo',
+  'kenjelo_farm',
+  'kenjelo_farm_and_recreation_resort',
+]);
+const LANDING_JIMENEZ_VR_IDS = new Set([
+  'jimenez_st_john_the_baptist_church',
+  'jimenez_church',
+  'st_john_the_baptist_church_jimenez',
+  'vr-6',
+]);
+const LANDING_CLARIN_VR_IDS = new Set([
+  'clarin_suman_capital',
+  'clarin_suman',
+  'suman_capital_clarin',
+]);
+const LANDING_COTTA_VR_IDS = new Set([
+  'ozamiz_cotta_fort_shrine',
+  'cotta_fort',
+  'cotta_fort_shrine',
+  'cota_fort',
+]);
+
+function landingKnownVrUrl(id, name) {
+  const spotId = String(id || '').trim().toLowerCase();
+  const spotName = String(name || '').trim().toLowerCase();
+  if (LANDING_PLAZA_VR_IDS.has(spotId) || (
+    spotName.includes('oroquieta') &&
+    (spotName.includes('plaza') ||
+      spotName.includes('boulevard') ||
+      spotName.includes('people') ||
+      spotName.includes('peoples') ||
+      spotName.includes('park'))
+  )) {
+    return 'https://tours.clearpano.com/aCxkEqVT';
+  }
+  if (LANDING_KENJELO_VR_IDS.has(spotId) || spotName.includes('kenjelo')) {
+    return 'https://tours.clearpano.com/Rpj4vYOF';
+  }
+  if (LANDING_JIMENEZ_VR_IDS.has(spotId) || (
+    (spotName.includes('jimenez') &&
+      (spotName.includes('church') ||
+        spotName.includes('baptist') ||
+        spotName.includes('st john') ||
+        spotName.includes('saint john'))) ||
+    ((spotName.includes('st john') || spotName.includes('saint john')) &&
+      spotName.includes('baptist') &&
+      spotName.includes('church'))
+  )) {
+    return 'https://tours.clearpano.com/Yx3FCtm9';
+  }
+  if (LANDING_CLARIN_VR_IDS.has(spotId) ||
+      spotName.includes('suman') ||
+      (spotName.includes('clarin') && spotName.includes('capital'))) {
+    return 'https://tours.clearpano.com/GmFjcb6k';
+  }
+  if (LANDING_COTTA_VR_IDS.has(spotId) ||
+      spotName.includes('cotta fort') ||
+      spotName.includes('cota fort') ||
+      (spotName.includes('cotta') && spotName.includes('shrine')) ||
+      (spotName.includes('cota') && spotName.includes('fort'))) {
+    return 'https://tours.clearpano.com/rDNLii_q';
+  }
+  return '';
+}
+
+function landingResolveVrUrl(link, id, name) {
+  const trimmed = String(link || '').trim();
+  if (trimmed && !isLandingTiinyOwnerPreview(trimmed)) return trimmed;
+  return landingKnownVrUrl(id, name);
+}
+
+/**
+ * Same VR catalog as Trip Planner / Atmos: the five Clear Pano tours,
+ * plus any other countable spot that has a launchable link.
+ */
+function countLandingVrTours(spots) {
+  const seen = new Set(LANDING_KNOWN_VR_IDS);
+  let count = LANDING_KNOWN_VR_IDS.length;
+  for (const spot of spots) {
+    const id = String(spot.id || '');
+    if (id && seen.has(id)) continue;
+    const link = landingResolveVrUrl(landingRawVrLink(spot), id, spot.name);
+    if (!link || isLandingTiinyOwnerPreview(link)) continue;
+    count += 1;
+    if (id) seen.add(id);
+  }
+  return count;
 }
 
 /**
@@ -3581,6 +3718,7 @@ exports.getLandingPublicStats = onCall(
     let touristSpots;
     let vrTours;
     const cacheFresh = landingStatsCache &&
+      landingStatsCache.version === LANDING_STATS_CACHE_VERSION &&
       now - landingStatsCache.at < LANDING_STATS_TTL_MS &&
       typeof landingStatsCache.data.touristSpots === 'number' &&
       typeof landingStatsCache.data.vrTours === 'number';
@@ -3589,17 +3727,36 @@ exports.getLandingPublicStats = onCall(
       vrTours = landingStatsCache.data.vrTours;
     } else {
       const spotsSnap = await db.collection('tourist_spots')
-        .select('status', 'hasVR', 'vr_link', 'vrLink')
+        .select(
+          'status',
+          'Status',
+          'name',
+          'municipalityId',
+          'municipality_id',
+          'municipality',
+          'municipalityName',
+          'city',
+          'vr_link',
+          'vrLink',
+          'vrTourUrl',
+          'vrUrl',
+          'vr_url',
+        )
         .get();
-      touristSpots = 0;
-      vrTours = 0;
+      const countable = [];
       for (const doc of spotsSnap.docs) {
         const data = doc.data() || {};
+        data.id = doc.id;
         if (!isLandingCountableSpot(data)) continue;
-        touristSpots += 1;
-        if (spotHasPublicVrTour(data)) vrTours += 1;
+        countable.push(data);
       }
-      landingStatsCache = {at: now, data: {touristSpots, vrTours}};
+      touristSpots = countable.length;
+      vrTours = countLandingVrTours(countable);
+      landingStatsCache = {
+        at: now,
+        version: LANDING_STATS_CACHE_VERSION,
+        data: {touristSpots, vrTours},
+      };
     }
 
     const statsSnap = await db.doc(LANDING_STATS_DOC).get();

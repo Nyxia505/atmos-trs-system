@@ -13,6 +13,9 @@ import 'package:atmos_trs_system/utils/spot_qr_helper.dart';
 
 const String _collectionId = 'tourist_spots';
 
+/// Written when an LGU deletes a spot so the default catalog cannot recreate it.
+const String _deletedSpotsCollectionId = 'tourist_spot_deletions';
+
 /// Direct Firestore write budget. A forced token refresh and a full dashboard
 /// reload used to keep the Save button on "Saving…" for much longer than this.
 const Duration _kSpotWriteTimeout = Duration(seconds: 12);
@@ -319,12 +322,25 @@ class TouristSpotsFirestoreService {
     return n;
   }
 
+  static Future<Set<String>> _deletedSpotIds() async {
+    try {
+      final snap = await _firestore.collection(_deletedSpotsCollectionId).get();
+      return snap.docs.map((doc) => doc.id).toSet();
+    } catch (e) {
+      debugPrint('[TouristSpots] could not read deletions: $e');
+      return {};
+    }
+  }
+
   /// Creates any missing documents from [kDefaultTouristSpotSeeds] (by doc id).
+  /// Spots an LGU already deleted are not created again.
   static Future<int> seedMissingCanonicalSpots() async {
     if (!_isFirebaseInitialized) return 0;
     var created = 0;
     try {
+      final deleted = await _deletedSpotIds();
       for (final seed in kDefaultTouristSpotSeeds) {
+        if (deleted.contains(seed.docId)) continue;
         final ref = _firestore.collection(_collectionId).doc(seed.docId);
         final snap = await ref.get();
         if (snap.exists) continue;
@@ -382,15 +398,14 @@ class TouristSpotsFirestoreService {
     return (updated: updated, skipped: skipped, missing: missing);
   }
 
-  /// Full maintenance sync:
-  /// 1) create missing canonical spot docs, 2) backfill QR metadata, 3) images.
+  /// Fills QR metadata and images on spots that already exist.
+  /// Does not recreate a spot an LGU deleted.
   static Future<({int created, int backfilled, int imagesUpdated})>
       syncAllSpotQrData() async {
-    final created = await seedMissingCanonicalSpots();
     final backfilled = await backfillQrMetadata();
     final images = await backfillSpotImagesInFirestore();
     return (
-      created: created,
+      created: 0,
       backfilled: backfilled,
       imagesUpdated: images.updated,
     );
@@ -420,9 +435,11 @@ class TouristSpotsFirestoreService {
     var upserted = 0;
     const removed = 0;
     final seeds = kDefaultTouristSpotSeeds;
+    final deleted = await _deletedSpotIds();
 
     final batch = _firestore.batch();
     for (final seed in seeds) {
+      if (deleted.contains(seed.docId)) continue;
       final mid = normalizeMunicipalityId(seed.municipalityId);
       if (mid.isEmpty) continue;
       final ref = _firestore.collection(_collectionId).doc(seed.docId);
@@ -586,12 +603,28 @@ class TouristSpotsFirestoreService {
   }
 
   /// Delete a spot by id.
+  ///
+  /// A deletion record is written first so a later refresh does not recreate
+  /// a built-in spot (for example Oroquieta City Boulevard And People's Park).
   static Future<bool> deleteSpot(String id) async {
     if (!_isFirebaseInitialized || id.isEmpty) return false;
+    final spotId = id.trim();
+    if (spotId.isEmpty) return false;
     try {
-      await _firestore.collection(_collectionId).doc(id).delete();
+      final user = FirebaseAuth.instance.currentUser;
+      await _firestore.collection(_deletedSpotsCollectionId).doc(spotId).set({
+        'spotId': spotId,
+        'deletedAt': FieldValue.serverTimestamp(),
+        if (user != null) 'deletedByUid': user.uid,
+      });
+    } catch (e) {
+      debugPrint('[TouristSpots] deletion record skipped: $e');
+    }
+    try {
+      await _firestore.collection(_collectionId).doc(spotId).delete();
       return true;
-    } catch (_) {
+    } catch (e) {
+      debugPrint('[TouristSpots] deleteSpot failed: $e');
       return false;
     }
   }

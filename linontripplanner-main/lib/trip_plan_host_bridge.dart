@@ -50,6 +50,10 @@ class TripPlanHostBridge {
   /// establishment can open its dashboard.
   static WidgetBuilder? establishmentReviewPanel;
 
+  /// Governor and OPTACA events: LGU / Governor / OPTACA posts plus the
+  /// LGU calendar. Hosted by ATMOS so both dashboards share one screen.
+  static WidgetBuilder? eventsPostsPage;
+
   /// Official DOT Excel/PDF forms panel from ATMOS host.
   static WidgetBuilder? officialDotReports;
 

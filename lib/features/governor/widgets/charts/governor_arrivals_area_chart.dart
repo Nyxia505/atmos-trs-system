@@ -1,4 +1,5 @@
 ﻿import 'package:atmos_trs_system/features/governor/theme/governor_dashboard_tokens.dart';
+import 'package:atmos_trs_system/utils/format_count.dart';
 import 'package:atmos_trs_system/widgets/chart_transition.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
@@ -109,14 +110,14 @@ class GovernorArrivalsAreaChart extends StatelessWidget {
           leftTitles: AxisTitles(
             sideTitles: SideTitles(
               showTitles: true,
-              reservedSize: 28,
+              reservedSize: 42,
               interval: maxV / 4,
               getTitlesWidget: (value, meta) {
                 if (value <= 0 || value >= maxV * 1.14) {
                   return const SizedBox.shrink();
                 }
                 return Text(
-                  value.toInt().toString(),
+                  formatCount(value),
                   style: GovernorDashboardTokens.body(size: 10),
                 );
               },
@@ -176,7 +177,7 @@ class GovernorArrivalsAreaChart extends StatelessWidget {
               final i = t.x.round();
               final label = tooltipAt(i);
               return LineTooltipItem(
-                '$label\n${t.y.toStringAsFixed(0)} $valueNoun',
+                '$label\n${formatCount(t.y)} $valueNoun',
                 const TextStyle(
                   color: Colors.white,
                   fontWeight: FontWeight.w700,

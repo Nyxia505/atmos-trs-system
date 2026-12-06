@@ -35,6 +35,7 @@ import 'package:atmos_trs_system/services/user_directory_service.dart';
 import 'package:atmos_trs_system/services/auth_service.dart';
 import 'package:atmos_trs_system/services/tourist_account_admin_service.dart';
 import 'package:atmos_trs_system/utils/checkin_time.dart';
+import 'package:atmos_trs_system/utils/format_count.dart';
 import 'package:atmos_trs_system/utils/checkin_visitor_count.dart';
 import 'package:atmos_trs_system/utils/production_data_filters.dart';
 import 'package:atmos_trs_system/utils/tourist_spot_metrics.dart';
@@ -89,6 +90,8 @@ class _GovernorDashboardState extends State<GovernorDashboard>
   int _provinceUniqueVisitors = 0;
   int _activeSpots = 0;
   String _selectedTimeFilter = 'This Month';
+  /// Analytics page: 0 = charts, 1 = DOT exports. Same split as the LGU screen.
+  int _analyticsSegment = 0;
   /// Municipalities page chart: This Week / This Month / This Year.
   String _muniChartTimeFilter = 'This Year';
   final _searchController = TextEditingController();
@@ -1658,6 +1661,7 @@ class _GovernorDashboardState extends State<GovernorDashboard>
       titleIcon: isDashboard ? null : titleIcon,
       compact: compact,
       showConceptMeta: isDashboard,
+      fill: GovernorDashboardTokens.headerFill,
       searchController: _searchController,
       searchHint: _selectedIndex == 1
           ? 'Search tourist ID or origin'
@@ -2698,7 +2702,6 @@ class _GovernorDashboardState extends State<GovernorDashboard>
     return {
       'Male': stats.male,
       'Female': stats.female,
-      'Others': stats.otherGender,
     };
   }
 
@@ -2954,11 +2957,6 @@ class _GovernorDashboardState extends State<GovernorDashboard>
             label: 'Female',
             value: (counts['Female'] ?? 0).toDouble(),
             color: GovernorDashboardTokens.genderFemale,
-          ),
-          GovernorDonutSegment(
-            label: 'Others',
-            value: (counts['Others'] ?? 0).toDouble(),
-            color: GovernorDashboardTokens.genderOther,
           ),
         ],
       ),
@@ -5193,63 +5191,156 @@ class _GovernorDashboardState extends State<GovernorDashboard>
           children: [
             _buildHeader(
               'Analytics',
-              subtitle: 'Insights for Misamis Occidental',
+              subtitle: 'Insights and provincial DOT exports',
+            ),
+            Padding(
+              padding: EdgeInsets.fromLTRB(pad, 14, pad, 0),
+              child: _buildGovernorAnalyticsTabs(),
             ),
             Expanded(
-              child: SingleChildScrollView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: EdgeInsets.fromLTRB(pad, 16, pad, pad + 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _buildKeyInsightsSectionHeader(),
-                    const SizedBox(height: 14),
-                    _buildAnalyticsCards(),
-                    const SizedBox(height: 22),
-                    _buildAnalyticsSectionLabel(
-                      'Visitor analytics',
-                      'Gender, age, residence, arrivals, and municipality ranking from check-ins',
-                      Icons.pie_chart_outline_rounded,
-                    ),
-                    const SizedBox(height: 12),
-                    VisitAnalyticsBoard(
-                      checkIns: _checkIns,
-                      tourists: _tourists,
-                      parseTime: _checkInTimestamp,
-                      categoryBySpotId: _governorCategoryBySpotId(),
-                      categoryBySpotName: _governorCategoryBySpotName(),
-                      categoryNamesByKey: _governorCategoryNamesByKey(),
-                      printScopeLabel: 'Misamis Occidental',
-                      includeExtraPrintRanking: true,
-                      extraPrintRankingTitle: 'Most visited spots',
-                      extraPrintRanking: [
-                        for (final spot in _analyticsTopSpots.take(8))
-                          (
-                            name: spot['name']?.toString() ?? 'Spot',
-                            count: spot['visits'] is int
-                                ? spot['visits'] as int
-                                : 0,
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 22),
-                    _buildAnalyticsSectionLabel(
-                      'Spot rankings',
-                      'Most visited tourist spots by check-in volume',
-                      Icons.emoji_events_outlined,
-                    ),
-                    const SizedBox(height: 12),
-                    _buildTopSpotsChart(),
-                    const SizedBox(height: 16),
-                    _buildDotTemplatesSectionHeader(),
-                    const SizedBox(height: 12),
-                    _buildGovernorDotReportExports(),
-                  ],
-                ),
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                switchInCurve: Curves.easeOut,
+                switchOutCurve: Curves.easeIn,
+                child: _analyticsSegment == 0
+                    ? KeyedSubtree(
+                        key: const ValueKey('governor-analytics-overview'),
+                        child: _buildGovernorAnalyticsOverview(pad),
+                      )
+                    : KeyedSubtree(
+                        key: const ValueKey('governor-analytics-dot'),
+                        child: _buildGovernorAnalyticsExports(pad),
+                      ),
               ),
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildGovernorAnalyticsTabs() {
+    Widget chip(String label, IconData icon, int index) {
+      final selected = _analyticsSegment == index;
+      return Expanded(
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: () => setState(() => _analyticsSegment = index),
+            borderRadius: BorderRadius.circular(12),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 10),
+              decoration: BoxDecoration(
+                color: selected ? _primaryOrange : Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: selected ? _primaryOrange : _cardBorder,
+                ),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    icon,
+                    size: 17,
+                    color: selected ? Colors.white : _textMuted,
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      label,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: selected ? Colors.white : _textDark,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF3F4F6),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        children: [
+          chip('Overview', Icons.insights_rounded, 0),
+          const SizedBox(width: 6),
+          chip('DOT exports', Icons.description_outlined, 1),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGovernorAnalyticsOverview(double pad) {
+    return SingleChildScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: EdgeInsets.fromLTRB(pad, 16, pad, pad + 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildKeyInsightsSectionHeader(),
+          const SizedBox(height: 14),
+          _buildAnalyticsCards(),
+          const SizedBox(height: 22),
+          _buildAnalyticsSectionLabel(
+            'Visitor analytics',
+            'Gender, age, residence, arrivals, and municipality ranking from check-ins',
+            Icons.pie_chart_outline_rounded,
+          ),
+          const SizedBox(height: 12),
+          VisitAnalyticsBoard(
+            checkIns: _checkIns,
+            tourists: _tourists,
+            parseTime: _checkInTimestamp,
+            categoryBySpotId: _governorCategoryBySpotId(),
+            categoryBySpotName: _governorCategoryBySpotName(),
+            categoryNamesByKey: _governorCategoryNamesByKey(),
+            printScopeLabel: 'Misamis Occidental',
+            includeExtraPrintRanking: true,
+            extraPrintRankingTitle: 'Most visited spots',
+            extraPrintRanking: [
+              for (final spot in _analyticsTopSpots.take(8))
+                (
+                  name: spot['name']?.toString() ?? 'Spot',
+                  count: spot['visits'] is int ? spot['visits'] as int : 0,
+                ),
+            ],
+          ),
+          const SizedBox(height: 22),
+          _buildAnalyticsSectionLabel(
+            'Spot rankings',
+            'Most visited tourist spots by check-in volume',
+            Icons.emoji_events_outlined,
+          ),
+          const SizedBox(height: 12),
+          _buildTopSpotsChart(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGovernorAnalyticsExports(double pad) {
+    return SingleChildScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: EdgeInsets.fromLTRB(pad, 16, pad, pad + 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildDotTemplatesSectionHeader(),
+          const SizedBox(height: 12),
+          _buildGovernorDotReportExports(),
+        ],
       ),
     );
   }
@@ -5838,7 +5929,7 @@ class _GovernorDashboardState extends State<GovernorDashboard>
                     ),
                     const SizedBox(width: 12),
                     Text(
-                      '$visits',
+                      formatCount(visits),
                       style: TextStyle(
                         color: isTop ? _primaryOrange : _textDark,
                         fontWeight: FontWeight.w800,

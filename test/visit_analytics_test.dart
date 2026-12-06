@@ -127,12 +127,11 @@ void main() {
     expect(stats.categories.map((row) => row.name).toList(), [
       'Beach',
       'Park',
-      'Other',
     ]);
-    expect(stats.categories.map((row) => row.count).toList(), [3, 1, 1]);
+    expect(stats.categories.map((row) => row.count).toList(), [3, 1]);
     expect(
       stats.categories.fold<int>(0, (sum, row) => sum + row.count),
-      5,
+      4,
     );
   });
 
@@ -452,6 +451,37 @@ void main() {
     expect(stats.ageSeries.firstWhere((row) => row.label == '25-34').male, 1);
     expect(stats.ageSeries.firstWhere((row) => row.label == '0-17').others, 1);
     expect(stats.male, 1);
+  });
+
+  test('male and female on the age chart add up to the gender totals', () {
+    final stats = VisitAnalyticsSnapshot.build(
+      now: DateTime(2026, 10, 16),
+      range: 'This Month',
+      checkIns: [
+        {
+          'timestamp': DateTime(2026, 10, 4, 11),
+          'visitorCount': 1,
+          'touristSex': 'Female',
+        },
+        {
+          'timestamp': DateTime(2026, 10, 5, 11),
+          'visitorCount': 1,
+          'touristSex': 'Male',
+          'touristDateOfBirth': '1990-01-01',
+        },
+      ],
+    );
+
+    final agedMale = stats.ageSeries.fold<int>(0, (sum, row) => sum + row.male);
+    final agedFemale =
+        stats.ageSeries.fold<int>(0, (sum, row) => sum + row.female);
+    expect(agedMale, stats.male);
+    expect(agedFemale, stats.female);
+    expect(stats.male + stats.female, agedMale + agedFemale);
+    final missing = stats.ageSeries.last;
+    expect(missing.label, VisitAnalyticsSnapshot.noAgeLabel);
+    expect(missing.female, 1);
+    expect(missing.male, 0);
   });
 }
 

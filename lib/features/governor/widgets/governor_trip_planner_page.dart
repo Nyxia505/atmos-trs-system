@@ -1,5 +1,5 @@
+import 'package:atmos_trs_system/widgets/office_events_board.dart';
 import 'package:flutter/material.dart';
-import 'package:trip_plan/admin_announcements_tab.dart';
 import 'package:trip_plan/admin_dashboard_screen.dart';
 import 'package:trip_plan/admin_matrix_fares_tab.dart';
 
@@ -16,8 +16,7 @@ class GovernorTripPlannerPage extends StatelessWidget {
     return switch (section) {
       GovernorTripPlannerSection.featured =>
         const AdminFeaturedSpotsTab(onChanged: _noop),
-      GovernorTripPlannerSection.events =>
-        const AdminAnnouncementsTab(onChanged: _noop),
+      GovernorTripPlannerSection.events => const OfficeEventsBoard(),
       GovernorTripPlannerSection.fares => const AdminMatrixFaresTab(),
     };
   }

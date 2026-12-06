@@ -844,6 +844,8 @@ class _EventsAndAnnouncementsHost extends StatefulWidget {
 class _EventsAndAnnouncementsHostState extends State<_EventsAndAnnouncementsHost> {
   @override
   Widget build(BuildContext context) {
+    final hosted = TripPlanHostBridge.eventsPostsPage;
+    if (hosted != null) return hosted(context);
     return OptacaEventsPostsPage(onChanged: widget.onChanged);
   }
 }

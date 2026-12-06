@@ -27,6 +27,7 @@ import 'package:atmos_trs_system/widgets/dot_report_export_panel.dart';
 import 'package:atmos_trs_system/widgets/optaca_accounts_panel.dart';
 import 'package:atmos_trs_system/widgets/optaca_alerts_quality_panel.dart';
 import 'package:atmos_trs_system/widgets/optaca_establishment_review_panel.dart';
+import 'package:atmos_trs_system/widgets/office_events_board.dart';
 import 'package:atmos_trs_system/widgets/optaca_stakeholder_reports_panel.dart';
 import 'package:atmos_trs_system/widgets/optaca_trip_planner_catalog.dart';
 import 'package:atmos_trs_system/utils/analytics_graphs_pdf.dart';
@@ -1008,7 +1009,7 @@ class _ProvincialTourismDashboardState extends State<ProvincialTourismDashboard>
                     style: GovernorDashboardTokens.sectionTitle()),
                 const SizedBox(height: 8),
                 Text(
-                  'M ${gender['male'] ?? 0} · F ${gender['female'] ?? 0} · Other ${gender['others'] ?? 0}',
+                  'M ${gender['male'] ?? 0} · F ${gender['female'] ?? 0}',
                   style: GovernorDashboardTokens.body(),
                 ),
                 const SizedBox(height: 8),
@@ -1962,108 +1963,71 @@ class _ProvincialTourismDashboardState extends State<ProvincialTourismDashboard>
   // ─── Trip Planner: same LGU Events & Posts calendar ─────────
   // ─── Events & campaigns ──────────────────────────────────────
   Widget _buildEventsTab() {
-    final pending = _announcements.where((a) {
-      final s = (a['status']?.toString() ?? '').toLowerCase();
-      return s == 'pending' || s == 'submitted' || s == 'review';
-    }).toList();
-    final published = _announcements.where((a) {
-      final s = (a['status']?.toString() ?? '').toLowerCase();
-      return s == 'published' || s == 'approved';
-    }).toList();
-    final rejected = _announcements.where((a) {
-      final s = (a['status']?.toString() ?? '').toLowerCase();
-      return s == 'rejected';
-    }).toList();
-
-    return ListView(
-      physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text('Events & Campaigns',
-                  style: GovernorDashboardTokens.heading(size: 20)),
-            ),
-            FilledButton.icon(
-              onPressed: _showCampaignEditor,
-              icon: const Icon(Icons.add_rounded),
-              label: const Text('New campaign'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Text(
-          'LGUs write and publish their own event announcements. This office can view them and still runs provincial campaigns.',
-          style: GovernorDashboardTokens.body(size: 12.5),
-        ),
-        const SizedBox(height: 14),
-        Wrap(
-          spacing: 10,
-          children: [
-            _statChip('Pending', '${pending.length}'),
-            _statChip('Published', '${published.length}'),
-            _statChip('Rejected', '${rejected.length}'),
-            _statChip('Campaigns', '${_campaigns.length}'),
-          ],
-        ),
-        const SizedBox(height: 14),
-        _panel(
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+          child: Row(
             children: [
-              Text('LGU events queue', style: GovernorDashboardTokens.sectionTitle()),
-              const SizedBox(height: 8),
-              ..._announcements.take(30).map((a) {
-                final status = a['status']?.toString() ?? '—';
-                return ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  title: Text(a['title']?.toString() ?? 'Event'),
-                  subtitle: Text(
-                    '${a['municipality'] ?? a['municipalityId'] ?? 'LGU'} · $status',
-                  ),
-                  trailing: Text(
-                    status,
-                    style: GovernorDashboardTokens.sectionTitle(
-                      size: 12,
-                      color: status.toLowerCase() == 'pending'
-                          ? GovernorDashboardTokens.primaryDark
-                          : GovernorDashboardTokens.subtitle,
-                    ),
-                  ),
-                );
-              }),
-              if (_announcements.isEmpty)
-                Text('No events yet.', style: GovernorDashboardTokens.body()),
+              Expanded(
+                child: Text(
+                  'Events & Campaigns',
+                  style: GovernorDashboardTokens.heading(size: 20),
+                ),
+              ),
+              FilledButton.icon(
+                onPressed: _showCampaignEditor,
+                icon: const Icon(Icons.add_rounded),
+                label: const Text('New campaign'),
+              ),
             ],
           ),
         ),
-        const SizedBox(height: 14),
-        _panel(
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Provincial campaigns', style: GovernorDashboardTokens.sectionTitle()),
-              const SizedBox(height: 8),
-              ..._campaigns.map((c) {
-                return ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  title: Text(c['title']?.toString() ?? 'Campaign'),
-                  subtitle: Text(
-                    '${c['status'] ?? 'draft'} · targets ${(c['targetMunicipalityIds'] as List?)?.length ?? 0} LGUs',
+        const SizedBox(height: 8),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Text(
+            'Posts are grouped by LGU, Governor, and OPTACA. The calendar matches the LGU calendar.',
+            style: GovernorDashboardTokens.body(size: 12.5),
+          ),
+        ),
+        const Expanded(child: OfficeEventsBoard()),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 168),
+            child: SingleChildScrollView(
+              child: _panel(
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Provincial campaigns',
+                    style: GovernorDashboardTokens.sectionTitle()),
+                const SizedBox(height: 8),
+                ..._campaigns.map((c) {
+                  return ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: Text(c['title']?.toString() ?? 'Campaign'),
+                    subtitle: Text(
+                      '${c['status'] ?? 'draft'} · targets ${(c['targetMunicipalityIds'] as List?)?.length ?? 0} LGUs',
+                    ),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.edit_rounded),
+                      onPressed: () => _showCampaignEditor(existing: c),
+                    ),
+                  );
+                }),
+                if (_campaigns.isEmpty)
+                  Text(
+                    'No campaigns yet. Create one to promote destinations.',
+                    style: GovernorDashboardTokens.body(),
                   ),
-                  trailing: IconButton(
-                    icon: const Icon(Icons.edit_rounded),
-                    onPressed: () => _showCampaignEditor(existing: c),
-                  ),
-                );
-              }),
-              if (_campaigns.isEmpty)
-                Text('No campaigns yet. Create one to promote destinations.',
-                    style: GovernorDashboardTokens.body()),
-            ],
+              ],
+            ),
+              ),
+            ),
           ),
         ),
       ],

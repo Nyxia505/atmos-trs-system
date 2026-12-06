@@ -460,6 +460,13 @@ service cloud.firestore {
         || provincialMayManageSpot();
     }
 
+    /// Remembers an LGU delete so the default catalog cannot recreate that spot.
+    match /tourist_spot_deletions/{spotId} {
+      allow read: if isLguStaff() || isOptacaPortalReader();
+      allow create, update: if isLguStaff() || provincialMayManageSpot();
+      allow delete: if provincialMayManageSpot();
+    }
+
     /// Province / LGU catalog of municipalities (public read for dropdowns).
     match /municipalities/{muniId} {
       allow read: if true;
