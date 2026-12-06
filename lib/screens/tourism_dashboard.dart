@@ -6765,11 +6765,6 @@ class _LguDashboardState extends State<LguDashboard>
     final dotCodeController = TextEditingController();
     final latController = TextEditingController();
     final lngController = TextEditingController();
-    final anchor = getMunicipalityAnchorCoordinates(normalizedStored);
-    if (anchor != null) {
-      latController.text = anchor.lat.toStringAsFixed(6);
-      lngController.text = anchor.lng.toStringAsFixed(6);
-    }
     String selectedCategory = _categories.contains('Beach')
         ? 'Beach'
         : _categories.where((c) => c != 'All').firstOrNull ?? 'Beach';
@@ -6788,91 +6783,116 @@ class _LguDashboardState extends State<LguDashboard>
           final safeCategory = categoryChoices.contains(selectedCategory)
               ? selectedCategory
               : (categoryChoices.isEmpty ? null : categoryChoices.first);
+          final screen = MediaQuery.sizeOf(context);
+          final dialogWidth = math.min(520.0, math.max(screen.width - 48, 280.0));
           return AlertDialog(
               backgroundColor: _cardBg,
-              insetPadding: const EdgeInsets.symmetric(
-                horizontal: 24,
-                vertical: 24,
+              surfaceTintColor: Colors.transparent,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
               ),
+              insetPadding: const EdgeInsets.symmetric(
+                horizontal: 20,
+                vertical: 20,
+              ),
+              titlePadding: const EdgeInsets.fromLTRB(24, 22, 24, 8),
+              contentPadding: const EdgeInsets.fromLTRB(24, 8, 24, 8),
+              actionsPadding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
               title: Text(
                 'Add Tourist Spot',
-                style: TextStyle(
+                style: GoogleFonts.inter(
                   color: _textDark,
                   fontSize: 20,
-                  fontWeight: FontWeight.bold,
+                  fontWeight: FontWeight.w800,
                 ),
               ),
               content: SizedBox(
-                width: 480,
+                width: dialogWidth,
                 child: ConstrainedBox(
                   constraints: BoxConstraints(
                     maxHeight: math.max(
-                      240,
-                      MediaQuery.sizeOf(context).height * 0.62,
+                      280,
+                      MediaQuery.sizeOf(context).height * 0.72,
                     ),
                   ),
                   child: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     _buildDialogTextField(
                       nameController,
                       'Spot Name',
-                      Icons.place,
+                      Icons.place_rounded,
+                      hintAsPlaceholder: true,
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 14),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
                       decoration: BoxDecoration(
-                        color: Colors.grey.shade200,
-                        borderRadius: BorderRadius.circular(16),
+                        color: const Color(0xFFF3F4F6),
+                        borderRadius: BorderRadius.circular(12),
                       ),
-                      child: DropdownButton<String>(
-                        value: safeCategory,
-                        isExpanded: true,
-                        dropdownColor: _cardBg,
-                        underline: const SizedBox(),
-                        style: TextStyle(color: _textDark, fontSize: 16),
-                        items: [
-                          ...categoryChoices.map(
-                            (c) => DropdownMenuItem(value: c, child: Text(c)),
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<String>(
+                          value: safeCategory,
+                          isExpanded: true,
+                          dropdownColor: _cardBg,
+                          icon: Icon(
+                            Icons.keyboard_arrow_down_rounded,
+                            color: _textMuted,
                           ),
-                          DropdownMenuItem(
-                            value: SpotCategoryService.addNewValue,
-                            child: Text(
-                              '+ Add New Category',
-                              style: TextStyle(
-                                color: _primaryOrange,
-                                fontWeight: FontWeight.w700,
+                          style: TextStyle(color: _textDark, fontSize: 15),
+                          items: [
+                            ...categoryChoices.map(
+                              (c) => DropdownMenuItem(value: c, child: Text(c)),
+                            ),
+                            DropdownMenuItem(
+                              value: SpotCategoryService.addNewValue,
+                              child: Text(
+                                '+ Add New Category',
+                                style: TextStyle(
+                                  color: _primaryOrange,
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
                             ),
-                          ),
-                        ],
-                        onChanged: (value) async {
-                          if (value == null) return;
-                          if (value == SpotCategoryService.addNewValue) {
-                            final created =
-                                await _promptNewSpotCategory(dialogContext);
-                            if (created == null) return;
-                            setDialogState(() => selectedCategory = created);
-                            return;
-                          }
-                          setDialogState(() => selectedCategory = value);
-                        },
+                          ],
+                          onChanged: saving
+                              ? null
+                              : (value) async {
+                                  if (value == null) return;
+                                  if (value == SpotCategoryService.addNewValue) {
+                                    final created =
+                                        await _promptNewSpotCategory(
+                                      dialogContext,
+                                    );
+                                    if (created == null) return;
+                                    setDialogState(
+                                      () => selectedCategory = created,
+                                    );
+                                    return;
+                                  }
+                                  setDialogState(
+                                    () => selectedCategory = value,
+                                  );
+                                },
+                        ),
                       ),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 14),
                     if (lockMunicipality) ...[
                       _buildDialogTextField(
                         cityController,
                         'City/Municipality',
-                        Icons.location_city,
+                        Icons.location_city_rounded,
                         readOnly: true,
                       ),
                       Padding(
-                        padding: const EdgeInsets.only(top: 8),
+                        padding: const EdgeInsets.only(top: 6),
                         child: Text(
                           'This spot is created under your LGU.',
+                          textAlign: TextAlign.center,
                           style: TextStyle(color: _textMuted, fontSize: 12),
                         ),
                       ),
@@ -6880,40 +6900,45 @@ class _LguDashboardState extends State<LguDashboard>
                       _buildDialogTextField(
                         cityController,
                         'City/Municipality',
-                        Icons.location_city,
+                        Icons.location_city_rounded,
                       ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 14),
                     _buildDialogTextField(
                       descriptionController,
                       'Description',
-                      Icons.description,
-                      maxLines: 3,
+                      Icons.description_outlined,
+                      maxLines: 4,
+                      hintAsPlaceholder: true,
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 14),
                     _buildDialogTextField(
                       imageUrlController,
                       'Image URL (optional)',
-                      Icons.image,
+                      Icons.image_outlined,
+                      hintAsPlaceholder: true,
+                      keyboardType: TextInputType.url,
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 14),
                     _buildDialogTextField(
                       vrLinkController,
                       'VR Tour URL (only place to set VR)',
-                      Icons.vrpano,
-                      hintText: 'https://tiiny.host/? or your published tiiny.site URL',
+                      Icons.vrpano_rounded,
+                      hintAsPlaceholder: true,
+                      keyboardType: TextInputType.url,
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 14),
                     _buildDialogTextField(
                       dotCodeController,
                       'DOT Attraction Code (VAR 2, optional)',
                       Icons.tag_rounded,
-                      hintText: 'e.g. 202, 108, 414',
+                      hintAsPlaceholder: true,
                     ),
                     const SizedBox(height: 16),
                     _buildSpotGpsFields(
                       latController: latController,
                       lngController: lngController,
                       municipalityId: normalizedStored,
+                      seedMunicipalityCoords: false,
                     ),
                     if (saveError.isNotEmpty) ...[
                       const SizedBox(height: 12),
@@ -6944,11 +6969,44 @@ class _LguDashboardState extends State<LguDashboard>
                   onPressed: saving
                       ? null
                       : () async {
-                    if (nameController.text.isEmpty ||
-                        cityController.text.trim().isEmpty) {
+                    final name = nameController.text.trim();
+                    final cityTrim = cityController.text.trim();
+                    final description = descriptionController.text.trim();
+                    if (name.isEmpty || cityTrim.isEmpty || description.isEmpty) {
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(
-                          content: Text('Please fill required fields'),
+                          content: Text(
+                            'Please fill Spot Name, City/Municipality, and Description.',
+                          ),
+                          backgroundColor: Colors.redAccent,
+                        ),
+                      );
+                      return;
+                    }
+
+                    final imageUrl = imageUrlController.text.trim();
+                    final vrUrl = vrLinkController.text.trim();
+                    final imageUrlError = _validateOptionalHttpUrl(
+                      imageUrl,
+                      fieldLabel: 'Image URL',
+                    );
+                    if (imageUrlError != null) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(imageUrlError),
+                          backgroundColor: Colors.redAccent,
+                        ),
+                      );
+                      return;
+                    }
+                    final vrUrlError = _validateOptionalHttpUrl(
+                      vrUrl,
+                      fieldLabel: 'VR Tour URL',
+                    );
+                    if (vrUrlError != null) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(vrUrlError),
                           backgroundColor: Colors.redAccent,
                         ),
                       );
@@ -6971,7 +7029,6 @@ class _LguDashboardState extends State<LguDashboard>
                     final lat = _tryParseCoord(latController.text)!;
                     final lng = _tryParseCoord(lngController.text)!;
 
-                    final cityTrim = cityController.text.trim();
                     String municipalityId = normalizedStored;
                     if (municipalityId.isEmpty) {
                       municipalityId = getMunicipalityIdFromName(cityTrim);
@@ -6990,19 +7047,15 @@ class _LguDashboardState extends State<LguDashboard>
 
                     final spot = TouristSpot(
                       id: '',
-                      name: nameController.text.trim(),
+                      name: name,
                       category: safeCategory ?? selectedCategory,
                       municipality: cityTrim,
-                      description: descriptionController.text.trim(),
+                      description: description,
                       rating: 0,
                       latitude: lat,
                       longitude: lng,
-                      imageUrl: imageUrlController.text.trim().isNotEmpty
-                          ? imageUrlController.text.trim()
-                          : null,
-                      vrLink: vrLinkController.text.trim().isNotEmpty
-                          ? vrLinkController.text.trim()
-                          : null,
+                      imageUrl: imageUrl.isNotEmpty ? imageUrl : null,
+                      vrLink: vrUrl.isNotEmpty ? vrUrl : null,
                       status: 'Active',
                       visitors: 0,
                       municipalityId: municipalityId,
@@ -7090,6 +7143,15 @@ class _LguDashboardState extends State<LguDashboard>
                   },
                   style: ElevatedButton.styleFrom(
                     backgroundColor: _primaryOrange,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 22,
+                      vertical: 12,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
                   child: saving
                       ? const SizedBox(
@@ -7567,6 +7629,9 @@ class _LguDashboardState extends State<LguDashboard>
     required TextEditingController lngController,
     String? municipalityId,
     bool autoLocate = false,
+    /// When false, municipality center only frames the map — never becomes
+    /// the saved spot pin (user must use Get Current Location / map).
+    bool seedMunicipalityCoords = true,
     TouristSpot? printedSpot,
   }) {
     final munKey = [
@@ -7575,6 +7640,8 @@ class _LguDashboardState extends State<LguDashboard>
       _storedMunicipalityId,
     ].firstWhere((s) => s != null && s.trim().isNotEmpty, orElse: () => '');
     final anchor = getMunicipalityAnchorCoordinates(munKey ?? '');
+    final hasSavedPin = _tryParseCoord(latController.text) != null &&
+        _tryParseCoord(lngController.text) != null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -7588,10 +7655,11 @@ class _LguDashboardState extends State<LguDashboard>
         ),
         const SizedBox(height: 4),
         Text(
-          'Place the pin on the plaza grounds. Other spots: tourists must be within '
-          '${kQrScanSpotMaxDistanceMeters.round()} m. Oroquieta City Plaza allows '
-          '${kQrScanPlazaGroundsMaxDistanceMeters.round()} m, so the flagpole, seawall, '
-          'food court, and food bazaar can all check in from one pin.',
+          'Spot location is required for QR check-in. Place the pin on the actual '
+          'tourist spot grounds. Tourists must be within the allowed proximity '
+          'range to check in '
+          '(${kQrScanSpotMaxDistanceMeters.round()} m for most spots; '
+          '${kQrScanPlazaGroundsMaxDistanceMeters.round()} m for Oroquieta City Plaza).',
           style: TextStyle(color: _textMuted, fontSize: 11, height: 1.35),
         ),
         const SizedBox(height: 12),
@@ -7601,6 +7669,7 @@ class _LguDashboardState extends State<LguDashboard>
           fallbackLatitude: anchor?.lat,
           fallbackLongitude: anchor?.lng,
           autoLocate: autoLocate,
+          placePinOnFallback: seedMunicipalityCoords || hasSavedPin,
           printedLatitude: printedSpot?.latitude,
           printedLongitude: printedSpot?.longitude,
           accentColor: _primaryOrange,
@@ -7614,6 +7683,19 @@ class _LguDashboardState extends State<LguDashboard>
     );
   }
 
+  String? _validateOptionalHttpUrl(String raw, {required String fieldLabel}) {
+    final value = raw.trim();
+    if (value.isEmpty) return null;
+    final uri = Uri.tryParse(value);
+    if (uri == null ||
+        !uri.hasScheme ||
+        !(uri.scheme == 'http' || uri.scheme == 'https') ||
+        uri.host.isEmpty) {
+      return '$fieldLabel must be a valid http(s) URL.';
+    }
+    return null;
+  }
+
   Widget _buildDialogTextField(
     TextEditingController controller,
     String label,
@@ -7622,6 +7704,7 @@ class _LguDashboardState extends State<LguDashboard>
     bool readOnly = false,
     TextInputType? keyboardType,
     String? hintText,
+    bool hintAsPlaceholder = false,
   }) {
     return TextField(
       controller: controller,
@@ -7629,19 +7712,31 @@ class _LguDashboardState extends State<LguDashboard>
       readOnly: readOnly,
       keyboardType: keyboardType,
       decoration: InputDecoration(
-        labelText: label,
-        hintText: hintText,
+        labelText: hintAsPlaceholder ? null : label,
+        hintText: hintAsPlaceholder ? (hintText ?? label) : hintText,
         labelStyle: TextStyle(color: _textMuted),
-        hintStyle: TextStyle(color: _textMuted.withValues(alpha: 0.7)),
-        prefixIcon: Icon(icon, color: _primaryOrange),
+        hintStyle: TextStyle(color: _textMuted.withValues(alpha: 0.85)),
+        prefixIcon: Icon(icon, color: _primaryOrange, size: 22),
         filled: true,
-        fillColor: Colors.grey.shade200,
+        fillColor: const Color(0xFFF3F4F6),
+        contentPadding: EdgeInsets.symmetric(
+          horizontal: 14,
+          vertical: maxLines > 1 ? 14 : 16,
+        ),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(12),
           borderSide: BorderSide.none,
         ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide.none,
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: _primaryOrange, width: 1.4),
+        ),
       ),
-      style: TextStyle(color: _textDark, fontSize: 16),
+      style: TextStyle(color: _textDark, fontSize: 15),
     );
   }
 

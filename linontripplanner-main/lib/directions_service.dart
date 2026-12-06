@@ -263,7 +263,7 @@ Future<DirectionsResult> _getDirectionsViaOsrmOnce(
       .join(';');
   final uri = Uri.parse(
     'https://router.project-osrm.org/route/v1/driving/$coords'
-    '?overview=full&geometries=polyline',
+    '?overview=full&geometries=geojson',
   );
   try {
     final response = await http.get(uri).timeout(const Duration(seconds: 20));
@@ -279,11 +279,7 @@ Future<DirectionsResult> _getDirectionsViaOsrmOnce(
     final route = routes == null || routes.isEmpty
         ? null
         : routes.first as Map<String, dynamic>;
-    final encoded = route?['geometry'] as String?;
-    if (encoded == null || encoded.isEmpty) {
-      return const DirectionsResult(errorStatus: 'NO_POLYLINE');
-    }
-    final points = decodePolyline(encoded);
+    final points = _pointsFromOsrmGeometry(route?['geometry']);
     if (points.length < 2) {
       _logDirections(
         provider: 'osrm',
@@ -313,6 +309,29 @@ Future<DirectionsResult> _getDirectionsViaOsrmOnce(
     );
     return DirectionsResult(errorStatus: 'OSRM_ERROR', errorMessage: e.toString());
   }
+}
+
+/// OSRM `geometries=geojson` → LatLng list. Also accepts legacy encoded polyline.
+List<LatLng> _pointsFromOsrmGeometry(Object? geometry) {
+  if (geometry is Map) {
+    final coords = geometry['coordinates'];
+    if (coords is List) {
+      final out = <LatLng>[];
+      for (final c in coords) {
+        if (c is! List || c.length < 2) continue;
+        final lng = (c[0] as num?)?.toDouble();
+        final lat = (c[1] as num?)?.toDouble();
+        if (lat == null || lng == null) continue;
+        if (lat.abs() > 90 || lng.abs() > 180) continue;
+        out.add(LatLng(lat, lng));
+      }
+      return out;
+    }
+  }
+  if (geometry is String && geometry.isNotEmpty) {
+    return decodePolyline(geometry);
+  }
+  return const [];
 }
 
 /// One multi-stop request, then each leg — reliable for many markers in Mindanao.

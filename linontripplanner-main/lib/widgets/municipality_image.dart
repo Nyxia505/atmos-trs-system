@@ -40,7 +40,89 @@ void clearTourismImageUrlCache() {
 }
 
 /// Default decode/cache size (px) for list/card images — smaller bitmaps decode faster (especially on web).
-const int kDefaultNetworkImageMemCache = 720;
+const int kDefaultNetworkImageMemCache = 480;
+
+/// Featured home banner decode width (physical px).
+const int kFeaturedBannerMemCacheWidth = 960;
+
+/// Suggested spot card decode size.
+const int kSpotCardMemCacheWidth = 320;
+const int kSpotCardMemCacheHeight = 420;
+
+/// Municipality avatar decode size.
+const int kMunicipalityAvatarMemCache = 160;
+
+/// Soft fill while a network image downloads (not the same as “missing”).
+Widget tourismImageLoadingShell({Color? color}) {
+  return ColoredBox(
+    color: color ?? const Color(0xFFFFE8D6),
+    child: const Center(
+      child: SizedBox(
+        width: 20,
+        height: 20,
+        child: CircularProgressIndicator(
+          strokeWidth: 2,
+          color: Color(0xFFE67E22),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Warm the disk/memory cache for [url] so the next paint is instant.
+Future<void> prefetchTourismNetworkImage(
+  BuildContext context,
+  String url, {
+  int? memCacheWidth,
+  int? memCacheHeight,
+}) async {
+  final trimmed = url.trim();
+  if (trimmed.isEmpty || isUndecodableTourismImage(trimmed)) return;
+  final mw = memCacheWidth ?? kDefaultNetworkImageMemCache;
+  final mh = memCacheHeight ?? kDefaultNetworkImageMemCache;
+  try {
+    if (kIsWeb) {
+      await precacheImage(
+        ResizeImage.resizeIfNeeded(mw, mh, NetworkImage(trimmed)),
+        context,
+      );
+    } else {
+      await precacheImage(
+        CachedNetworkImageProvider(
+          trimmed,
+          maxWidth: mw,
+          maxHeight: mh,
+        ),
+        context,
+      );
+    }
+  } catch (_) {
+    // Prefetch failures must not break the home screen.
+  }
+}
+
+/// Prefetch HTTPS URLs already on [spots] (no extra Storage probes).
+Future<void> prefetchTouristSpotImages(
+  BuildContext context,
+  Iterable<TouristSpot> spots, {
+  int limit = 12,
+  int? memCacheWidth,
+  int? memCacheHeight,
+}) async {
+  var n = 0;
+  for (final spot in spots) {
+    if (n >= limit) break;
+    final url = spot.imagePath.trim();
+    if (!url.startsWith('http://') && !url.startsWith('https://')) continue;
+    n++;
+    await prefetchTourismNetworkImage(
+      context,
+      url,
+      memCacheWidth: memCacheWidth,
+      memCacheHeight: memCacheHeight,
+    );
+  }
+}
 
 /// Builds an image widget from a path (Supabase URL, Storage object path, or
 /// local file). Shows [fallback] when the source is missing or unreadable.
@@ -94,22 +176,29 @@ Widget buildTouristSpotProfileImage(
   final mw = memCacheWidth ?? kDefaultNetworkImageMemCache;
   final mh = memCacheHeight ?? kDefaultNetworkImageMemCache;
   final stored = spot.imagePath.trim();
+  final spotKey = (spot.firestoreDocId ?? spot.name).trim();
   // Fast path: Firestore `image_url` is already on the model — no FutureBuilder.
   if (stored.startsWith('http://') || stored.startsWith('https://')) {
     if (isUndecodableTourismImage(stored)) return fallback;
-    return _httpNetworkImage(
-      stored,
-      fallback: fallback,
-      memCacheWidth: mw,
-      memCacheHeight: mh,
+    return KeyedSubtree(
+      key: ValueKey('spot-img|$spotKey|$stored'),
+      child: _httpNetworkImage(
+        stored,
+        fallback: fallback,
+        memCacheWidth: mw,
+        memCacheHeight: mh,
+      ),
     );
   }
   if (stored.isEmpty) return fallback;
-  return _resolvedNetworkImage(
-    future: _resolveTouristSpotImageUrl(spot),
-    fallback: fallback,
-    memCacheWidth: mw,
-    memCacheHeight: mh,
+  return KeyedSubtree(
+    key: ValueKey('spot-img-pending|$spotKey|$stored'),
+    child: _resolvedNetworkImage(
+      future: _resolveTouristSpotImageUrl(spot),
+      fallback: fallback,
+      memCacheWidth: mw,
+      memCacheHeight: mh,
+    ),
   );
 }
 
@@ -428,15 +517,7 @@ Widget _resolvedNetworkImage({
   );
 }
 
-Widget _imageLoadingPlaceholder() {
-  return const Center(
-    child: SizedBox(
-      width: 22,
-      height: 22,
-      child: CircularProgressIndicator(strokeWidth: 2),
-    ),
-  );
-}
+Widget _imageLoadingPlaceholder() => tourismImageLoadingShell();
 
 Widget _httpNetworkImage(
   String url, {
@@ -461,12 +542,15 @@ Widget _httpNetworkImage(
   if (kIsWeb) {
     return Image.network(
       url,
+      key: ValueKey(url),
       width: double.infinity,
       height: double.infinity,
       fit: BoxFit.cover,
       filterQuality: FilterQuality.low,
       cacheWidth: memCacheWidth,
       cacheHeight: memCacheHeight,
+      // Avoid showing another card's photo while this URL loads.
+      gaplessPlayback: false,
       webHtmlElementStrategy: WebHtmlElementStrategy.prefer,
       errorBuilder: (context, error, stack) {
         if (kDebugMode) {
@@ -476,11 +560,31 @@ Widget _httpNetworkImage(
       },
       loadingBuilder: (context, child, progress) {
         if (progress == null) return child;
-        return fallback;
+        // Keep a light shell while bytes arrive — never swap to the
+        // “missing image” fallback mid-download (that looked blank/broken).
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            tourismImageLoadingShell(),
+            if (progress.expectedTotalBytes != null &&
+                progress.expectedTotalBytes! > 0)
+              Align(
+                alignment: Alignment.bottomCenter,
+                child: LinearProgressIndicator(
+                  value: progress.cumulativeBytesLoaded /
+                      progress.expectedTotalBytes!,
+                  minHeight: 2,
+                  backgroundColor: Colors.transparent,
+                  color: const Color(0xFFE67E22),
+                ),
+              ),
+          ],
+        );
       },
     );
   }
   return CachedNetworkImage(
+    key: ValueKey(url),
     imageUrl: url,
     width: double.infinity,
     height: double.infinity,
@@ -491,7 +595,9 @@ Widget _httpNetworkImage(
     maxHeightDiskCache: memCacheHeight,
     fadeInDuration: Duration.zero,
     fadeOutDuration: Duration.zero,
-    filterQuality: FilterQuality.medium,
+    filterQuality: FilterQuality.low,
+    // Critical: never keep the previous card's bitmap after URL changes.
+    useOldImageOnUrlChange: false,
     placeholder: (context, url) => _imageLoadingPlaceholder(),
     errorWidget: (context, url, error) => fallback,
   );

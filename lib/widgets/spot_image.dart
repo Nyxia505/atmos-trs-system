@@ -236,6 +236,7 @@ class _SpotImageState extends State<SpotImage> {
         final localFallback = _localAssetFallback;
 
         return CachedNetworkImage(
+          key: ValueKey(url),
           imageUrl: url,
           width: widget.width?.isFinite == true ? widget.width : null,
           height: widget.height?.isFinite == true ? widget.height : null,
@@ -244,6 +245,7 @@ class _SpotImageState extends State<SpotImage> {
           fadeOutDuration: const Duration(milliseconds: 80),
           memCacheWidth: memW,
           memCacheHeight: memH,
+          useOldImageOnUrlChange: false,
           placeholder: (_, __) => _placeholder(),
           errorWidget: (_, __, ___) {
             if (localFallback != null &&

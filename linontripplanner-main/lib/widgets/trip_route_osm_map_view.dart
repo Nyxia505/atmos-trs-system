@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart' show LatLng;
@@ -6,8 +8,9 @@ import 'package:latlong2/latlong.dart' as ll;
 import '../data.dart';
 import '../municipality_coordinates.dart'
     show getMunicipalityCoordinates, misamisOccidentalCenter;
+import '../services/live_location_tracker.dart';
 import '../spot_detail_screen.dart';
-import '../trip_planner_utils.dart';
+import 'live_location_map_overlay.dart';
 import 'osm_map_glyph.dart';
 import 'osm_map_tiles.dart';
 import 'trip_route_style.dart';
@@ -65,6 +68,15 @@ class TripRouteOsmMapView extends StatefulWidget {
   final bool showTouristSpots;
   final bool showBusStops;
   final bool showBusTerminals;
+  final Set<String> itinerarySpotNames;
+  final Map<String, double> distanceFromRouteKm;
+  final void Function(TouristSpot spot)? onAddSpot;
+
+  /// When true (default for non-compact maps), show live GPS + My Location.
+  final bool enableLiveLocation;
+
+  /// Called when the live GPS fix updates (for navigation / off-route).
+  final ValueChanged<LatLng>? onLiveLocationChanged;
 
   const TripRouteOsmMapView({
     super.key,
@@ -86,6 +98,11 @@ class TripRouteOsmMapView extends StatefulWidget {
     this.showTouristSpots = true,
     this.showBusStops = true,
     this.showBusTerminals = true,
+    this.itinerarySpotNames = const {},
+    this.distanceFromRouteKm = const {},
+    this.onAddSpot,
+    this.enableLiveLocation = true,
+    this.onLiveLocationChanged,
   });
 
   @override
@@ -94,13 +111,88 @@ class TripRouteOsmMapView extends StatefulWidget {
 
 class TripRouteOsmMapViewState extends State<TripRouteOsmMapView> {
   final MapController _controller = MapController();
+  final LiveLocationTracker _live = LiveLocationTracker.instance;
+
+  /// Follow GPS only after the user taps My Location (keeps route fit intact).
+  bool _followUser = false;
+  LatLng? _lastNotifiedLive;
 
   @override
   void initState() {
     super.initState();
+    if (_shouldTrack) {
+      _live.retain();
+      _live.addListener(_onLiveChanged);
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) fitRouteBounds();
     });
+  }
+
+  bool get _shouldTrack => widget.enableLiveLocation && !widget.compact;
+
+  @override
+  void didUpdateWidget(covariant TripRouteOsmMapView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final was = oldWidget.enableLiveLocation && !oldWidget.compact;
+    final now = _shouldTrack;
+    if (was == now) return;
+    if (now) {
+      _live.retain();
+      _live.addListener(_onLiveChanged);
+    } else {
+      _live.removeListener(_onLiveChanged);
+      _live.release();
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_shouldTrack) {
+      _live.removeListener(_onLiveChanged);
+      _live.release();
+    }
+    super.dispose();
+  }
+
+  void _onLiveChanged() {
+    if (!mounted) return;
+    final lat = _live.latitude;
+    final lng = _live.longitude;
+    if (lat != null && lng != null) {
+      // Route origin / Navigate uses only fresh reliable GPS — not last-known.
+      if (_live.hasReliableFix) {
+        final point = LatLng(lat, lng);
+        final prev = _lastNotifiedLive;
+        if (prev == null ||
+            (prev.latitude - point.latitude).abs() > 1e-6 ||
+            (prev.longitude - point.longitude).abs() > 1e-6) {
+          _lastNotifiedLive = point;
+          widget.onLiveLocationChanged?.call(point);
+        }
+      }
+      try {
+        if (_followUser && (_live.hasReliableFix || !_live.isProvisional)) {
+          final zoom = _controller.camera.zoom;
+          _controller.move(ll.LatLng(lat, lng), zoom < 14 ? 15.5 : zoom);
+        }
+      } catch (_) {
+        // Map not ready yet.
+      }
+    }
+    setState(() {});
+  }
+
+  void goToMyLocation() {
+    setState(() => _followUser = true);
+    // Refresh GPS without blanking the puck; recenter on latest valid fix.
+    unawaited(_live.retry());
+    final lat = _live.latitude;
+    final lng = _live.longitude;
+    if (lat == null || lng == null) return;
+    try {
+      _controller.move(ll.LatLng(lat, lng), 16);
+    } catch (_) {}
   }
 
   LatLng? get _startPosition =>
@@ -110,6 +202,8 @@ class TripRouteOsmMapViewState extends State<TripRouteOsmMapView> {
 
   List<Marker> _buildMarkers() {
     final markers = <Marker>[];
+    // Live GPS is drawn in its own top MarkerLayer so it stays visible.
+
     final start = _startPosition;
     final end = _endPosition;
 
@@ -169,30 +263,104 @@ class TripRouteOsmMapViewState extends State<TripRouteOsmMapView> {
         final pos = LatLng(spot.latitude!, spot.longitude!);
         if (start != null && _same(pos, start)) continue;
         if (end != null && _same(pos, end)) continue;
-        final fit = evaluateBudgetFit(spot, widget.budget);
-        final exactMatch =
-            widget.exactBudgetSpotNames.contains(spot.name) ||
-            fit.exactBudgetMatch;
+        final onItinerary = widget.itinerarySpotNames.contains(spot.name);
+        final color = const Color(0xFFFF6B00);
         markers.add(
           _pinMarker(
             _toOsm(pos),
-            exactMatch ? Colors.green : Colors.orange,
+            color,
             spot.name,
             onTap: widget.compact
                 ? null
-                : () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => SpotDetailScreen(spot: spot),
-                      ),
-                    );
-                  },
+                : () => _showSpotSheet(spot, onItinerary: onItinerary),
           ),
         );
       }
     }
     return markers;
+  }
+
+  void _showSpotSheet(TouristSpot spot, {required bool onItinerary}) {
+    final dist = widget.distanceFromRouteKm[spot.name];
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  spot.displayName,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 18,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  spot.location,
+                  style: const TextStyle(color: AppColors.textGrey),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '★ ${spot.rating.toStringAsFixed(1)}'
+                  '${dist != null ? ' · ~${dist.toStringAsFixed(1)} km from route' : ''}'
+                  '${onItinerary ? ' · On itinerary' : ''}',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                if (spot.description.trim().isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    spot.description.trim(),
+                    maxLines: 4,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(height: 1.35, fontSize: 13.5),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => SpotDetailScreen(spot: spot),
+                            ),
+                          );
+                        },
+                        child: const Text('Details'),
+                      ),
+                    ),
+                    if (!onItinerary && widget.onAddSpot != null) ...[
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xFFFF6B00),
+                          ),
+                          onPressed: () {
+                            widget.onAddSpot!(spot);
+                            Navigator.pop(ctx);
+                          },
+                          child: const Text('Add Spot'),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   bool _same(LatLng a, LatLng b) {
@@ -369,7 +537,15 @@ class TripRouteOsmMapViewState extends State<TripRouteOsmMapView> {
     );
   }
 
-  void fitRouteBounds() {
+  void fitRouteBounds({bool force = false}) {
+    // Don't yank the camera away from the live GPS puck while following.
+    if (!force &&
+        _shouldTrack &&
+        _followUser &&
+        _live.latitude != null &&
+        _live.longitude != null) {
+      return;
+    }
     final line = <LatLng>[
       ...widget.routeLinePoints,
       if (_startPosition != null) _startPosition!,
@@ -404,25 +580,28 @@ class TripRouteOsmMapViewState extends State<TripRouteOsmMapView> {
       final w = TripRouteStyle.routeWidth(
         compact: widget.compact,
         roadLine: widget.roadFollowing,
+      ).toDouble();
+      final casing = TripRouteStyle.routeCasingWidth(compact: widget.compact)
+          .toDouble();
+      // Outer casing + inner stroke so the blue route stays readable on yellow roads.
+      polylines.add(
+        Polyline(
+          points: routeOsm,
+          color: TripRouteStyle.routeBlueDark,
+          strokeWidth: casing,
+          strokeCap: StrokeCap.round,
+          strokeJoin: StrokeJoin.round,
+          borderStrokeWidth: 0,
+        ),
       );
-      if (widget.roadFollowing) {
-        polylines.add(
-          Polyline(
-            points: routeOsm,
-            color: TripRouteStyle.routeBlueDark,
-            strokeWidth:
-                TripRouteStyle.routeCasingWidth(compact: widget.compact)
-                    .toDouble(),
-          ),
-        );
-      }
       polylines.add(
         Polyline(
           points: routeOsm,
           color: TripRouteStyle.routeBlue,
-          strokeWidth: w.toDouble(),
+          strokeWidth: w,
           strokeCap: StrokeCap.round,
           strokeJoin: StrokeJoin.round,
+          borderStrokeWidth: 0,
         ),
       );
     }
@@ -436,6 +615,17 @@ class TripRouteOsmMapViewState extends State<TripRouteOsmMapView> {
         maxZoom: 18,
         backgroundColor: const Color(0xFFE8EEF2),
         onMapReady: fitRouteBounds,
+        onMapEvent: (event) {
+          if (!_shouldTrack || !_followUser) return;
+          // User dragged / pinched — stop forcing camera follow.
+          if (event is MapEventMove &&
+              (event.source == MapEventSource.onDrag ||
+                  event.source == MapEventSource.onMultiFinger ||
+                  event.source == MapEventSource.dragStart ||
+                  event.source == MapEventSource.multiFingerGestureStart)) {
+            setState(() => _followUser = false);
+          }
+        },
         interactionOptions: InteractionOptions(
           flags: widget.compact
               ? InteractiveFlag.none
@@ -446,12 +636,37 @@ class TripRouteOsmMapViewState extends State<TripRouteOsmMapView> {
         osmBasemapTileLayer(),
         if (polylines.isNotEmpty) PolylineLayer(polylines: polylines),
         MarkerLayer(markers: _buildMarkers()),
+        if (_shouldTrack)
+          ListenableBuilder(
+            listenable: _live,
+            builder: (context, _) {
+              final live = liveLocationMarkerFromTracker(_live);
+              if (live == null) return const SizedBox.shrink();
+              return MarkerLayer(markers: [live]);
+            },
+          ),
         osmMapAttribution(),
       ],
     );
 
+    if (widget.compact) {
+      return SizedBox.expand(child: IgnorePointer(child: map));
+    }
+    if (!_shouldTrack) {
+      return SizedBox.expand(child: map);
+    }
     return SizedBox.expand(
-      child: widget.compact ? IgnorePointer(child: map) : map,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          map,
+          LiveLocationControls(
+            tracker: _live,
+            followUser: _followUser,
+            onMyLocationPressed: goToMyLocation,
+          ),
+        ],
+      ),
     );
   }
 }

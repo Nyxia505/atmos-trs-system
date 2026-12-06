@@ -268,3 +268,22 @@ class SavedTripStore {
 
 /// Home shell listens; set to Trips tab index (2) after finishing a plan.
 final ValueNotifier<int?> tourismShellTabRequest = ValueNotifier<int?>(null);
+
+/// Spot names queued from Home (Most Visited / Suggested) to seed Plan my trip.
+final ValueNotifier<List<String>> pendingItinerarySpotNames =
+    ValueNotifier<List<String>>(const []);
+
+void queueSpotForItinerary(String spotName) {
+  final name = spotName.trim();
+  if (name.isEmpty) return;
+  final next = List<String>.from(pendingItinerarySpotNames.value);
+  if (next.any((n) => n.toLowerCase() == name.toLowerCase())) return;
+  next.add(name);
+  pendingItinerarySpotNames.value = next;
+}
+
+List<String> takePendingItinerarySpotNames() {
+  final names = List<String>.from(pendingItinerarySpotNames.value);
+  pendingItinerarySpotNames.value = const [];
+  return names;
+}

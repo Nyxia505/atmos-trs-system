@@ -294,9 +294,15 @@ String? _resolvedVrUrl(Map<String, dynamic> s) {
 
 String _imageOf(Map<String, dynamic> s) {
   final raw = TouristSpotFirestore.readImageUrl(s);
+  final spotId = s['id']?.toString() ?? '';
+  // Prefer the document's own image_url — never borrow another spot's photo.
+  final fromDb = TouristSpotImageCatalog.firebaseImageUrl(raw);
+  if (fromDb != null && fromDb.isNotEmpty) {
+    return SupabaseStorageConfig.resolve(fromDb);
+  }
   return TouristSpotImageCatalog.displayUrl(
     preferred: raw,
-    spotId: s['id']?.toString() ?? '',
+    spotId: spotId,
     spotName: s['name']?.toString() ?? '',
     municipalityId: ProvincialTourismService.municipalityIdOf(s),
     category: s['category']?.toString() ?? '',
@@ -628,6 +634,7 @@ class _OptacaDestinationsPanelState extends State<_OptacaDestinationsPanel> {
                   width: 110,
                   height: 110,
                   child: SpotImage(
+                    key: ValueKey('optaca-dest-img-${s['id']}|$image'),
                     imageUrl: image,
                     spotId: s['id']?.toString(),
                     spotName: name,
@@ -928,6 +935,7 @@ class _OptacaVirtualToursPanelState extends State<_OptacaVirtualToursPanel> {
                 fit: StackFit.expand,
                 children: [
                   SpotImage(
+                    key: ValueKey('optaca-vr-img-${s['id']}|$image'),
                     imageUrl: image,
                     spotId: s['id']?.toString(),
                     spotName: name,

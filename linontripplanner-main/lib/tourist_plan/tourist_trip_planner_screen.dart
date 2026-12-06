@@ -22,7 +22,13 @@ import 'trip_wizard_controller.dart';
 class TouristTripPlannerScreen extends StatefulWidget {
   static const routeName = '/trip-planner';
 
-  const TouristTripPlannerScreen({super.key});
+  /// Optional spots pre-selected from Home Most Visited / Suggested.
+  final List<TouristSpot> initialSpots;
+
+  const TouristTripPlannerScreen({
+    super.key,
+    this.initialSpots = const [],
+  });
 
   @override
   State<TouristTripPlannerScreen> createState() =>
@@ -33,7 +39,6 @@ class _TouristTripPlannerScreenState extends State<TouristTripPlannerScreen> {
   late final TripWizardController _w;
   static const _accent = Color(0xFFFF6B00);
 
-  final _budgetCtrl = TextEditingController(text: '5000');
   final _travelersCtrl = TextEditingController(text: '1');
 
   @override
@@ -44,6 +49,19 @@ class _TouristTripPlannerScreenState extends State<TouristTripPlannerScreen> {
     _w.setArrival(now);
     _w.setDayCount(3);
     _w.addListener(_onChanged);
+    final queued = takePendingItinerarySpotNames();
+    final seed = <TouristSpot>[
+      ...widget.initialSpots,
+      for (final name in queued)
+        if (findTouristSpotByNameFuzzy(name) != null)
+          findTouristSpotByNameFuzzy(name)!,
+    ];
+    final seen = <String>{};
+    for (final s in seed) {
+      final key = s.name.toLowerCase();
+      if (!seen.add(key)) continue;
+      _w.addSpot(s);
+    }
   }
 
   void _onChanged() {
@@ -54,7 +72,6 @@ class _TouristTripPlannerScreenState extends State<TouristTripPlannerScreen> {
   void dispose() {
     _w.removeListener(_onChanged);
     _w.dispose();
-    _budgetCtrl.dispose();
     _travelersCtrl.dispose();
     super.dispose();
   }
@@ -86,30 +103,6 @@ class _TouristTripPlannerScreenState extends State<TouristTripPlannerScreen> {
           }
           _w.goToReview();
         case TripWizardStep.review:
-          if (_w.overBudget) {
-            final proceed = await showDialog<bool>(
-              context: context,
-              builder: (ctx) => AlertDialog(
-                title: const Text('Over budget'),
-                content: Text(
-                  '${formatFarePhp(_w.estimatedTotalPhp)} exceeds '
-                  '${formatFarePhp(_w.budgetPhp.round())}.',
-                ),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(ctx, false),
-                    child: const Text('Adjust'),
-                  ),
-                  FilledButton(
-                    style: FilledButton.styleFrom(backgroundColor: _accent),
-                    onPressed: () => Navigator.pop(ctx, true),
-                    child: const Text('Finish anyway'),
-                  ),
-                ],
-              ),
-            );
-            if (proceed != true) return;
-          }
           await _saveAndOpenTrips();
       }
     } catch (e) {
@@ -118,8 +111,6 @@ class _TouristTripPlannerScreenState extends State<TouristTripPlannerScreen> {
   }
 
   void _applyTripInfoFields() {
-    final budget = double.tryParse(_budgetCtrl.text.replaceAll(',', ''));
-    if (budget != null) _w.setBudget(budget);
     if (_w.arrivalDate != null && _w.departureDate != null) {
       _w.syncDayCountFromDates();
     }
@@ -184,7 +175,6 @@ class _TouristTripPlannerScreenState extends State<TouristTripPlannerScreen> {
               TripWizardStep.tripInfo => _TripInfoStep(
                   wizard: _w,
                   accent: _accent,
-                  budgetCtrl: _budgetCtrl,
                   travelersCtrl: _travelersCtrl,
                 ),
               TripWizardStep.itinerary => _w.loadingRoute
@@ -620,13 +610,11 @@ class _RouteTimeline extends StatelessWidget {
 class _TripInfoStep extends StatelessWidget {
   final TripWizardController wizard;
   final Color accent;
-  final TextEditingController budgetCtrl;
   final TextEditingController travelersCtrl;
 
   const _TripInfoStep({
     required this.wizard,
     required this.accent,
-    required this.budgetCtrl,
     required this.travelersCtrl,
   });
 
@@ -749,23 +737,11 @@ class _TripInfoStep extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         _infoCard(
-          icon: Icons.payments_rounded,
-          title: 'Budget and travelers',
+          icon: Icons.group_rounded,
+          title: 'Travelers',
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _sectionLabel('Total budget (PHP)'),
-              TextField(
-                controller: budgetCtrl,
-                keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                decoration: _fieldDeco(label: 'Total trip budget'),
-                onChanged: (v) {
-                  final n = double.tryParse(v);
-                  if (n != null) wizard.setBudget(n);
-                },
-              ),
-              const SizedBox(height: 12),
               _sectionLabel('Number of travelers'),
               TextField(
                 controller: travelersCtrl,
@@ -972,7 +948,6 @@ class _ReviewStepState extends State<_ReviewStep> {
 
   @override
   Widget build(BuildContext context) {
-    final over = wizard.overBudget;
     final arrival = wizard.arrivalDate;
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
@@ -1037,7 +1012,6 @@ class _ReviewStepState extends State<_ReviewStep> {
                     '${wizard.travelers} traveler${wizard.travelers == 1 ? '' : 's'}',
                   ),
                   _reviewChip(transportModeLabel(wizard.transportMode)),
-                  _reviewChip(formatFarePhp(wizard.budgetPhp.round())),
                 ],
               ),
             ],
@@ -1172,18 +1146,6 @@ class _ReviewStepState extends State<_ReviewStep> {
                 _costLine('Accommodation', wizard.accommodationEstimatePhp),
               const Divider(height: 18),
               _costLine('Estimated total', wizard.estimatedTotalPhp, bold: true),
-              _costLine('Budget', wizard.budgetPhp.round(), bold: true),
-              const SizedBox(height: 8),
-              Text(
-                over
-                    ? 'Over by ${formatFarePhp(wizard.estimatedTotalPhp - wizard.budgetPhp.round())}'
-                    : 'Within budget',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: over ? Colors.red.shade800 : Colors.green.shade800,
-                ),
-              ),
             ],
           ),
         ),
@@ -1261,6 +1223,16 @@ class _ReviewStepState extends State<_ReviewStep> {
                 end: e,
                 spots: spots.isNotEmpty ? spots : wizard.selectedSpots,
                 spotDays: wizard.spotsByDay,
+                discoverableSpots: [
+                  for (final r in wizard.routeSuggestions) r.spot,
+                ],
+                distanceFromRouteKm: {
+                  for (final r in wizard.routeSuggestions)
+                    r.spot.name: r.distanceFromRouteKm,
+                },
+                onAddDiscoverableSpot: (spot) {
+                  wizard.addSpotsInRouteOrder([spot]);
+                },
                 lockedDayIndexes: wizard.orderLockedDays,
                 lockedEndSpotNames: wizard.lockedEndSpotNames,
                 onOrderSaved: wizard.applyRoadVisitOrder,

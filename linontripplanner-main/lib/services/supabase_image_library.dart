@@ -222,40 +222,44 @@ Future<String?> _knownTouristSpotImageUrl(String spotName) async {
 /// Panaon Seaside → `Panaon.png`) and clears those URLs from any other spot that
 /// wrongly reused them (e.g. Mount Malindang pointing at Piduan Falls).
 int applyCuratedTouristSpotImageUrls() {
-  if (!SupabaseConfig.isConfigured || allSpots.isEmpty) return 0;
-
-  final curatedByIndex = <int, String>{};
-  final claimed = <String>{};
-  for (var i = 0; i < allSpots.length; i++) {
-    final url = curatedTouristSpotImageUrl(allSpots[i].name);
-    if (url == null || url.isEmpty) continue;
-    if (!claimed.add(url)) continue;
-    curatedByIndex[i] = url;
-  }
+  if (allSpots.isEmpty) return 0;
 
   var changed = 0;
-  final next = <TouristSpot>[];
-  for (var i = 0; i < allSpots.length; i++) {
-    final spot = allSpots[i];
-    final curated = curatedByIndex[i];
-    if (curated != null) {
-      if (spot.imagePath != curated) changed++;
-      next.add(spot.copyWith(imagePath: curated));
-      continue;
+  if (SupabaseConfig.isConfigured) {
+    final curatedByIndex = <int, String>{};
+    final claimed = <String>{};
+    for (var i = 0; i < allSpots.length; i++) {
+      final url = curatedTouristSpotImageUrl(allSpots[i].name);
+      if (url == null || url.isEmpty) continue;
+      if (!claimed.add(url)) continue;
+      curatedByIndex[i] = url;
     }
-    final current = spot.imagePath.trim();
-    if (current.isNotEmpty && claimed.contains(current)) {
-      // Another curated spot owns this file — don't show a duplicate.
-      changed++;
-      next.add(spot.copyWith(imagePath: ''));
-    } else {
-      next.add(spot);
+
+    final next = <TouristSpot>[];
+    for (var i = 0; i < allSpots.length; i++) {
+      final spot = allSpots[i];
+      final curated = curatedByIndex[i];
+      if (curated != null) {
+        if (spot.imagePath != curated) changed++;
+        next.add(spot.copyWith(imagePath: curated));
+        continue;
+      }
+      final current = spot.imagePath.trim();
+      if (current.isNotEmpty && claimed.contains(current)) {
+        // Another curated spot owns this file — don't show a duplicate.
+        changed++;
+        next.add(spot.copyWith(imagePath: ''));
+      } else {
+        next.add(spot);
+      }
     }
+
+    allSpots
+      ..clear()
+      ..addAll(next);
   }
 
-  allSpots
-    ..clear()
-    ..addAll(next);
+  changed += clearDuplicateSharedSpotImages();
 
   if (kDebugMode && changed > 0) {
     debugPrint(
@@ -264,6 +268,91 @@ int applyCuratedTouristSpotImageUrls() {
     );
   }
   return changed;
+}
+
+/// When several spots share one image URL, keep it only on the spot whose name
+/// best matches the file path (e.g. Agricio Farm). Others get a blank path so
+/// cards show a placeholder instead of copying Agricio's photo.
+int clearDuplicateSharedSpotImages() {
+  if (allSpots.isEmpty) return 0;
+
+  final byUrl = <String, List<int>>{};
+  for (var i = 0; i < allSpots.length; i++) {
+    final url = allSpots[i].imagePath.trim();
+    if (url.isEmpty) continue;
+    if (!url.startsWith('http://') && !url.startsWith('https://')) continue;
+    byUrl.putIfAbsent(url, () => <int>[]).add(i);
+  }
+
+  var changed = 0;
+  final next = List<TouristSpot>.from(allSpots);
+
+  for (final entry in byUrl.entries) {
+    final indexes = entry.value;
+    if (indexes.length < 2) continue;
+
+    final url = entry.key;
+    var bestIndex = indexes.first;
+    var bestScore = _urlNameMatchScore(allSpots[bestIndex].name, url);
+    for (var i = 1; i < indexes.length; i++) {
+      final idx = indexes[i];
+      final score = _urlNameMatchScore(allSpots[idx].name, url);
+      if (score > bestScore) {
+        bestScore = score;
+        bestIndex = idx;
+      }
+    }
+
+    // No spot owns this URL by name — clear everyone rather than show the
+    // same photo on unrelated cards.
+    final keepIndex = bestScore > 0 ? bestIndex : -1;
+    for (final idx in indexes) {
+      if (idx == keepIndex) continue;
+      if (next[idx].imagePath.trim().isEmpty) continue;
+      next[idx] = next[idx].copyWith(imagePath: '');
+      changed++;
+    }
+  }
+
+  if (changed > 0) {
+    allSpots
+      ..clear()
+      ..addAll(next);
+    if (kDebugMode) {
+      debugPrint(
+        'Cleared $changed duplicate shared spot image bindings '
+        '(same URL on multiple tourist spots)',
+      );
+    }
+  }
+  return changed;
+}
+
+/// How strongly [spotName] matches a storage URL path (0 = no claim).
+int _urlNameMatchScore(String spotName, String url) {
+  final nameKey = normalizeSupabaseImageKey(spotName);
+  if (nameKey.length < 4) return 0;
+  var path = url;
+  try {
+    path = Uri.decodeComponent(url);
+  } catch (_) {}
+  final pathKey = normalizeSupabaseImageKey(
+    path.split('?').first.split('/').last.replaceAll(RegExp(r'\.[a-z0-9]+$'), ''),
+  );
+  if (pathKey.isEmpty) return 0;
+  if (pathKey == nameKey) return 1000;
+  if (pathKey.contains(nameKey) || nameKey.contains(pathKey)) {
+    return 700 + (nameKey.length < pathKey.length ? nameKey.length : pathKey.length);
+  }
+  final nameTokens = supabaseImageNameTokens(spotName);
+  final pathTokens = supabaseImageNameTokens(pathKey);
+  if (nameTokens.isEmpty || pathTokens.isEmpty) return 0;
+  var shared = 0;
+  for (final t in nameTokens) {
+    if (pathTokens.contains(t)) shared++;
+  }
+  if (shared < 2) return 0;
+  return 200 + shared * 40;
 }
 
 const _imageExtensions = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'heic'};

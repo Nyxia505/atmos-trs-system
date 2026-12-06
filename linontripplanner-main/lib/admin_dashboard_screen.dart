@@ -3188,22 +3188,46 @@ class _FeaturedListTabState extends State<AdminFeaturedSpotsTab> {
   @override
   void initState() {
     super.initState();
+    TouristSpotUniqueViewsService.instance.revision.addListener(
+      _onUniqueViewsRevision,
+    );
     _loading = featuredSpots.isEmpty;
     _refresh(silent: featuredSpots.isNotEmpty);
   }
 
   @override
   void dispose() {
+    TouristSpotUniqueViewsService.instance.revision.removeListener(
+      _onUniqueViewsRevision,
+    );
     _search.dispose();
     super.dispose();
+  }
+
+  void _onUniqueViewsRevision() {
+    if (!mounted) return;
+    setState(() {});
   }
 
   Future<void> _refresh({bool silent = false}) async {
     if (!silent && mounted) setState(() => _loading = true);
     try {
-      await loadFeaturedSpotsFromFirestore().timeout(
-        const Duration(seconds: 25),
-      );
+      await Future.wait([
+        loadFeaturedSpotsFromFirestore().timeout(
+          const Duration(seconds: 25),
+        ),
+        if (allSpots.isEmpty)
+          loadTouristSpotsFromFirestore().timeout(
+            const Duration(seconds: 25),
+          ),
+      ]);
+      final linked = featuredSpots
+          .map(_linkedTouristSpot)
+          .whereType<TouristSpot>()
+          .toList(growable: false);
+      if (linked.isNotEmpty) {
+        await TouristSpotUniqueViewsService.instance.prefetchForSpots(linked);
+      }
     } catch (e, st) {
       debugPrint('Featured spots load: $e\n$st');
     } finally {
@@ -3229,16 +3253,13 @@ class _FeaturedListTabState extends State<AdminFeaturedSpotsTab> {
     return featured.rating;
   }
 
-  /// Existing featured numerical value (`priceRange`), preserved as-is.
-  String _existingNumberOf(FeaturedSpot featured) {
-    final raw = featured.priceRange.trim();
-    if (raw.isEmpty) return '—';
-    final digits = raw.replaceAll(RegExp(r'[^0-9]'), '');
-    if (digits.isNotEmpty && RegExp(r'^\d+$').hasMatch(digits)) {
-      final n = int.tryParse(digits);
-      if (n != null) return OptacaAdminTheme.formatCount(n);
-    }
-    return raw;
+  /// Unique authenticated views for the linked tourist spot (never priceRange).
+  String _viewCountLabelOf(FeaturedSpot featured) {
+    final linked = _linkedTouristSpot(featured);
+    if (linked == null) return '—';
+    final views = TouristSpotUniqueViewsService.instance;
+    if (!views.hasConfirmedCountForSpot(linked)) return '—';
+    return OptacaAdminTheme.formatCount(views.cachedCountForSpot(linked));
   }
 
   List<FeaturedSpot> _filteredSorted() {
@@ -3370,7 +3391,7 @@ class _FeaturedListTabState extends State<AdminFeaturedSpotsTab> {
                           spot: spot,
                           rank: i + 1,
                           municipality: _municipalityOf(spot),
-                          existingNumber: _existingNumberOf(spot),
+                          viewCountLabel: _viewCountLabelOf(spot),
                           rating: _ratingOf(spot),
                           grid: true,
                           onEdit: () => _openForm(
@@ -3392,7 +3413,7 @@ class _FeaturedListTabState extends State<AdminFeaturedSpotsTab> {
                         spot: visible[i],
                         rank: i + 1,
                         municipality: _municipalityOf(visible[i]),
-                        existingNumber: _existingNumberOf(visible[i]),
+                        viewCountLabel: _viewCountLabelOf(visible[i]),
                         rating: _ratingOf(visible[i]),
                         grid: false,
                         onEdit: () => _openForm(
@@ -3704,7 +3725,7 @@ class _FeaturedDestinationCard extends StatelessWidget {
     required this.spot,
     required this.rank,
     required this.municipality,
-    required this.existingNumber,
+    required this.viewCountLabel,
     required this.rating,
     required this.grid,
     required this.onEdit,
@@ -3714,7 +3735,7 @@ class _FeaturedDestinationCard extends StatelessWidget {
   final FeaturedSpot spot;
   final int rank;
   final String municipality;
-  final String existingNumber;
+  final String viewCountLabel;
   final double rating;
   final bool grid;
   final VoidCallback onEdit;
@@ -3871,7 +3892,7 @@ class _FeaturedDestinationCard extends StatelessWidget {
             ),
             const SizedBox(width: 5),
             Text(
-              existingNumber,
+              viewCountLabel,
               style: const TextStyle(
                 fontWeight: FontWeight.w700,
                 fontSize: 13,
@@ -4288,7 +4309,10 @@ class _SpotsListTabState extends State<_SpotsListTab> {
                     ),
                     itemBuilder: (context, i) {
                       final spot = pageItems[i];
+                      final spotId =
+                          (spot.firestoreDocId ?? spot.name).trim();
                       return _TouristSpotGridCard(
+                        key: ValueKey('spot-grid|$spotId'),
                         spot: spot,
                         viewCount: _spotViewCount(spot),
                         canEdit: canEdit,
@@ -4317,6 +4341,9 @@ class _SpotsListTabState extends State<_SpotsListTab> {
                   for (var i = 0; i < pageItems.length; i++) ...[
                     if (i > 0) const SizedBox(height: 10),
                     _TouristSpotListRow(
+                      key: ValueKey(
+                        'spot-list|${(pageItems[i].firestoreDocId ?? pageItems[i].name).trim()}',
+                      ),
                       spot: pageItems[i],
                       viewCount: _spotViewCount(pageItems[i]),
                       canEdit: canEdit,
@@ -4875,6 +4902,7 @@ class _TouristSpotsToolbar extends StatelessWidget {
 
 class _TouristSpotListRow extends StatelessWidget {
   const _TouristSpotListRow({
+    super.key,
     required this.spot,
     required this.viewCount,
     required this.canEdit,
@@ -5039,6 +5067,7 @@ class _TouristSpotListRow extends StatelessWidget {
 
 class _TouristSpotGridCard extends StatelessWidget {
   const _TouristSpotGridCard({
+    super.key,
     required this.spot,
     required this.viewCount,
     required this.canEdit,

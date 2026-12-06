@@ -2,8 +2,11 @@ import 'package:flutter/material.dart';
 
 import '../data.dart';
 import '../spot_detail_screen.dart';
+import '../trip_plan_route_map_page.dart';
 import '../trip_route_fare_service.dart';
 import '../widgets/municipality_image.dart';
+import 'day_timeline_schedule.dart';
+import 'nearby_stays_section.dart';
 import 'tourist_travel_estimates.dart';
 import 'trip_wizard_controller.dart';
 
@@ -112,12 +115,15 @@ class TripItineraryStep extends StatelessWidget {
                               await wizard.suggestRouteDayPlan();
                               if (context.mounted) {
                                 final n = wizard.assignedSpotNames.length;
+                                final stays = wizard.chosenStayByDay.length;
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(
                                     content: Text(
                                       n == 0
                                           ? 'No spots to suggest.'
-                                          : 'Added the most visited spots along your route.',
+                                          : stays == 0
+                                              ? 'Suggested $n most-visited spots along your route.'
+                                              : 'Suggested $n spots. Closest stays kept where you had not chosen yet.',
                                     ),
                                     backgroundColor: accent,
                                   ),
@@ -192,6 +198,7 @@ class _DaySection extends StatelessWidget {
         : 'Day ${dayIndex + 1} - ${_fmtDate(wizard.arrivalDate!.add(Duration(days: dayIndex)))}';
     final route = wizard.dayRouteEstimate(dayIndex);
     final starts = wizard.suggestedStartMinutesForDay(dayIndex);
+    final timeline = wizard.dayTimeline(dayIndex);
 
     return Container(
       decoration: BoxDecoration(
@@ -269,12 +276,26 @@ class _DaySection extends StatelessWidget {
                 runSpacing: 6,
                 children: [
                   _chip('${spots.length} spot${spots.length == 1 ? '' : 's'}'),
-                  if (route.totalDistanceKm > 0)
-                    _chip('~${route.totalDistanceKm.toStringAsFixed(1)} km'),
-                  if (route.totalTravelMinutes > 0)
+                  if (wizard.loadingRoadTravel)
+                    _chip('Routing…')
+                  else if (route.totalDistanceKm > 0)
+                    _chip('${route.totalDistanceKm.toStringAsFixed(1)} km'),
+                  if (!wizard.loadingRoadTravel && route.totalTravelMinutes > 0)
                     _chip(formatHoursMinutes(route.totalTravelMinutes)),
                   _chip(formatFarePhp(wizard.dayEstimatedExpensePhp(dayIndex))),
                 ],
+              ),
+            ),
+          if (wizard.roadTravelError != null && spots.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+              child: Text(
+                wizard.roadTravelError!,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.red.shade700,
+                ),
               ),
             ),
           if (_dayRunsLate())
@@ -322,33 +343,71 @@ class _DaySection extends StatelessWidget {
               },
               itemBuilder: (context, i) {
                 final spot = spots[i];
-                TouristLegEstimate? fromPrev;
-                if (i > 0) {
-                  final legs = buildRouteEstimate(
-                    orderedStops: [spots[i - 1], spot],
-                    mode: wizard.transportMode,
-                    tourists: wizard.travelers,
-                  ).legs;
-                  if (legs.isNotEmpty) fromPrev = legs.first;
+                DayTimelineBlock? visitBlock;
+                var visitOrdinal = -1;
+                for (final b in timeline) {
+                  if (b.kind != DayTimelineKind.visit) continue;
+                  visitOrdinal++;
+                  if (visitOrdinal == i) {
+                    visitBlock = b;
+                    break;
+                  }
                 }
-                return _ItinerarySpotCard(
+                    final fromPrev = i > 0 && i - 1 < route.legs.length
+                        ? route.legs[i - 1]
+                        : null;
+                return Column(
                   key: ValueKey('day$dayIndex-${spot.name}'),
-                  index: i,
-                  dayIndex: dayIndex,
-                  spot: spot,
-                  accent: accent,
-                  wizard: wizard,
-                  startMinutes: starts.length > i ? starts[i] : null,
-                  fromPrev: fromPrev,
-                  onReorderHandle: (ctx) => ReorderableDragStartListener(
-                    index: i,
-                    child: const Padding(
-                      padding: EdgeInsets.all(8),
-                      child: Icon(Icons.drag_handle, color: AppColors.textGrey),
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (fromPrev != null)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+                        child: Text(
+                          '${fromPrev.distanceLabel} · ${fromPrev.timeLabel}'
+                          ' · ${transportModeLabel(wizard.transportMode)}',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: accent.withValues(alpha: 0.9),
+                          ),
+                        ),
+                      ),
+                    _ItinerarySpotCard(
+                      index: i,
+                      dayIndex: dayIndex,
+                      spot: spot,
+                      accent: accent,
+                      wizard: wizard,
+                      startMinutes: starts.length > i ? starts[i] : null,
+                      endMinutes: visitBlock?.endMinutes,
+                      fromPrev: fromPrev,
+                      onReorderHandle: (ctx) => ReorderableDragStartListener(
+                        index: i,
+                        child: const Padding(
+                          padding: EdgeInsets.all(8),
+                          child: Icon(Icons.drag_handle, color: AppColors.textGrey),
+                        ),
+                      ),
                     ),
-                  ),
+                  ],
                 );
               },
+            ),
+            NearbyStaysSection(
+              lastSpot: spots.last,
+              accent: accent,
+              wizard: wizard,
+              dayIndex: dayIndex,
+              arriveMinutes: () {
+                int? arrive;
+                for (final block in timeline) {
+                  if (block.kind == DayTimelineKind.visit) {
+                    arrive = block.startMinutes;
+                  }
+                }
+                return arrive;
+              }(),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 2, 12, 10),
@@ -568,51 +627,29 @@ class _ItinerarySpotCard extends StatelessWidget {
   final Color accent;
   final TripWizardController wizard;
   final int? startMinutes;
+  final int? endMinutes;
   final TouristLegEstimate? fromPrev;
   final Widget Function(BuildContext) onReorderHandle;
 
   const _ItinerarySpotCard({
-    super.key,
     required this.index,
     required this.dayIndex,
     required this.spot,
     required this.accent,
     required this.wizard,
     required this.startMinutes,
+    this.endMinutes,
     required this.fromPrev,
     required this.onReorderHandle,
   });
 
   @override
   Widget build(BuildContext context) {
+    final stayMins = startMinutes != null && endMinutes != null
+        ? (endMinutes! - startMinutes!).clamp(0, 24 * 60)
+        : estimatedStayMinutes(spot);
     return Column(
       children: [
-        if (fromPrev != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(56, 0, 14, 0),
-            child: Row(
-              children: [
-                Icon(
-                  Icons.directions,
-                  size: 14,
-                  color: accent.withValues(alpha: 0.8),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    '${fromPrev!.timeLabel} - ${fromPrev!.distanceLabel} - '
-                    '${transportModeLabel(wizard.transportMode)}'
-                    '${fromPrev!.transportFeePhp > 0 ? ' - ${formatFarePhp(fromPrev!.transportFeePhp)}' : ''}',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textGrey.withValues(alpha: 0.95),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
         Material(
           color: Colors.transparent,
           child: InkWell(
@@ -626,6 +663,32 @@ class _ItinerarySpotCard extends StatelessWidget {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  SizedBox(
+                    width: 36,
+                    child: Column(
+                      children: [
+                        Container(
+                          width: 2,
+                          height: 10,
+                          color: accent.withValues(alpha: 0.35),
+                        ),
+                        Container(
+                          width: 14,
+                          height: 14,
+                          decoration: BoxDecoration(
+                            color: accent,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 2),
+                          ),
+                        ),
+                        Container(
+                          width: 2,
+                          height: 42,
+                          color: accent.withValues(alpha: 0.35),
+                        ),
+                      ],
+                    ),
+                  ),
                   onReorderHandle(context),
                   ClipRRect(
                     borderRadius: BorderRadius.circular(10),
@@ -700,6 +763,19 @@ class _ItinerarySpotCard extends StatelessWidget {
                             ),
                           ),
                         ],
+                        if (startMinutes != null) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            endMinutes != null
+                                ? 'Arrive ${_fmtClock(startMinutes!)} · Stay ${formatHoursMinutes(stayMins)} · Depart ${_fmtClock(endMinutes!)}'
+                                : 'Arrive ${_fmtClock(startMinutes!)} · Stay ~${formatHoursMinutes(stayMins)}',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: accent.withValues(alpha: 0.95),
+                            ),
+                          ),
+                        ],
                         const SizedBox(height: 4),
                         Wrap(
                           spacing: 8,
@@ -711,7 +787,7 @@ class _ItinerarySpotCard extends StatelessWidget {
                             ),
                             _meta(
                               Icons.schedule,
-                              '~${formatHoursMinutes(estimatedStayMinutes(spot))}',
+                              '~${formatHoursMinutes(stayMins)}',
                             ),
                             if (spot.visitors > 0)
                               _meta(
@@ -899,24 +975,61 @@ class _AddSpotSheetState extends State<_AddSpotSheet> {
     super.dispose();
   }
 
-  List<TouristSpot> get _candidates {
+  /// Along-route spots not yet on the itinerary (primary add list).
+  List<RouteSpotSuggestion> get _alongRoute {
     final q = _search.text.trim().toLowerCase();
-    var list = widget.wizard.spotsAvailableForDay(widget.dayIndex);
+    var list = widget.wizard.unassignedAlongRouteSuggestions;
     if (q.isNotEmpty) {
-      list = list
-          .where(
-            (s) =>
-                s.name.toLowerCase().contains(q) ||
-                s.location.toLowerCase().contains(q),
-          )
-          .toList();
+      list = [
+        for (final r in list)
+          if (r.spot.name.toLowerCase().contains(q) ||
+              r.spot.location.toLowerCase().contains(q) ||
+              (r.municipality?.name.toLowerCase().contains(q) ?? false))
+            r,
+      ];
     }
     return list;
   }
 
+  void _openMap() {
+    final s = widget.wizard.start;
+    final e = widget.wizard.end;
+    if (s == null || e == null) return;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => TripPlanRouteMapPage(
+          start: s,
+          end: e,
+          spots: [
+            for (final day in widget.wizard.spotsByDay) ...day,
+          ],
+          spotDays: widget.wizard.spotsByDay,
+          discoverableSpots: [
+            for (final r in widget.wizard.routeSuggestions) r.spot,
+          ],
+          distanceFromRouteKm: {
+            for (final r in widget.wizard.routeSuggestions)
+              r.spot.name: r.distanceFromRouteKm,
+          },
+          onAddDiscoverableSpot: (spot) {
+            widget.wizard.addSpotsInRouteOrder(
+              [spot],
+              preferredDay: widget.dayIndex,
+            );
+          },
+          lockedDayIndexes: widget.wizard.orderLockedDays,
+          lockedEndSpotNames: widget.wizard.lockedEndSpotNames,
+          onOrderSaved: widget.wizard.applyRoadVisitOrder,
+          transportMode: widget.wizard.transportMode,
+          direction: widget.wizard.selectedRouteDirection,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final list = _candidates;
+    final list = _alongRoute;
     final h = MediaQuery.sizeOf(context).height * 0.72;
     return SizedBox(
       height: h,
@@ -927,11 +1040,29 @@ class _AddSpotSheetState extends State<_AddSpotSheet> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Spots along your route · Day ${widget.dayIndex + 1}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 16,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'View on map',
+                      onPressed: _openMap,
+                      icon: Icon(Icons.map_outlined, color: widget.accent),
+                    ),
+                  ],
+                ),
                 Text(
-                  'Add to Day ${widget.dayIndex + 1}',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 16,
+                  'Within ~${TripWizardController.maxDistanceFromRouteKm.toStringAsFixed(0)} km of the road',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textGrey.withValues(alpha: 0.95),
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -939,7 +1070,7 @@ class _AddSpotSheetState extends State<_AddSpotSheet> {
                   controller: _search,
                   onChanged: (_) => setState(() {}),
                   decoration: InputDecoration(
-                    hintText: 'Search spots...',
+                    hintText: 'Search spots along route...',
                     prefixIcon: const Icon(Icons.search),
                     filled: true,
                     fillColor: Colors.white,
@@ -958,7 +1089,9 @@ class _AddSpotSheetState extends State<_AddSpotSheet> {
                     child: Padding(
                       padding: const EdgeInsets.all(24),
                       child: Text(
-                        'No more unused spots along this route.',
+                        widget.wizard.routeSuggestions.isEmpty
+                            ? 'No tourist spots found along this road route yet.'
+                            : 'No more unused spots along this route.',
                         textAlign: TextAlign.center,
                       ),
                     ),
@@ -967,58 +1100,118 @@ class _AddSpotSheetState extends State<_AddSpotSheet> {
                     padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
                     itemCount: list.length,
                     itemBuilder: (context, i) {
-                      final s = list[i];
+                      final row = list[i];
+                      final s = row.spot;
                       final checked = _selected.contains(s.name);
-                      return CheckboxListTile(
-                        value: checked,
-                        activeColor: widget.accent,
-                        secondary: ClipRRect(
-                          borderRadius: BorderRadius.circular(8),
-                          child: SizedBox(
-                            width: 48,
-                            height: 48,
-                            child: buildTouristSpotProfileImage(
-                              s,
-                              fallback: Container(
-                                color: widget.accent.withValues(alpha: 0.12),
-                                child: Icon(Icons.place, color: widget.accent),
-                              ),
-                              memCacheWidth: 96,
-                              memCacheHeight: 96,
+                      final muni = row.municipality?.name ?? s.location;
+                      return Material(
+                        color: checked
+                            ? widget.accent.withValues(alpha: 0.08)
+                            : Colors.transparent,
+                        child: InkWell(
+                          onTap: () {
+                            setState(() {
+                              if (checked) {
+                                _selected.remove(s.name);
+                              } else {
+                                _selected.add(s.name);
+                              }
+                            });
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 6,
+                            ),
+                            child: Row(
+                              children: [
+                                Checkbox(
+                                  value: checked,
+                                  activeColor: widget.accent,
+                                  onChanged: (v) {
+                                    setState(() {
+                                      if (v == true) {
+                                        _selected.add(s.name);
+                                      } else {
+                                        _selected.remove(s.name);
+                                      }
+                                    });
+                                  },
+                                ),
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: SizedBox(
+                                    width: 48,
+                                    height: 48,
+                                    child: buildTouristSpotProfileImage(
+                                      s,
+                                      fallback: Container(
+                                        color: widget.accent
+                                            .withValues(alpha: 0.12),
+                                        child: Icon(
+                                          Icons.place,
+                                          color: widget.accent,
+                                        ),
+                                      ),
+                                      memCacheWidth: 96,
+                                      memCacheHeight: 96,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        s.displayName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      Text(
+                                        '$muni · ★ ${s.rating.toStringAsFixed(1)} · '
+                                        '~${row.distanceFromRouteKm.toStringAsFixed(1)} km from route',
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          color: AppColors.textGrey,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                TextButton(
+                                  onPressed: () {
+                                    final n =
+                                        widget.wizard.addSpotsInRouteOrder(
+                                      [s],
+                                      preferredDay: widget.dayIndex,
+                                    );
+                                    if (!context.mounted) return;
+                                    if (n == 0) {
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        const SnackBar(
+                                          content: Text(
+                                            'Already on itinerary or day is full.',
+                                          ),
+                                          backgroundColor: Colors.redAccent,
+                                        ),
+                                      );
+                                    }
+                                    setState(() {});
+                                  },
+                                  child: const Text('Add'),
+                                ),
+                              ],
                             ),
                           ),
                         ),
-                        title: Text(
-                          s.name,
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                        subtitle: Builder(
-                          builder: (context) {
-                            final km = widget.wizard.kmFromDayPosition(
-                              widget.dayIndex,
-                              s,
-                            );
-                            final from = widget.wizard.dayCurrentLabel(
-                              widget.dayIndex,
-                            );
-                            final visits = s.visitors > 0
-                                ? '${s.visitors} visits · '
-                                : '';
-                            return Text(
-                              '$visits${s.location} · ${s.rating.toStringAsFixed(1)}'
-                              '${km == null ? '' : ' · ~${km.toStringAsFixed(1)} km from $from'}',
-                            );
-                          },
-                        ),
-                        onChanged: (v) {
-                          setState(() {
-                            if (v == true) {
-                              _selected.add(s.name);
-                            } else {
-                              _selected.remove(s.name);
-                            }
-                          });
-                        },
                       );
                     },
                   ),
@@ -1044,21 +1237,20 @@ class _AddSpotSheetState extends State<_AddSpotSheet> {
                       onPressed: _selected.isEmpty
                           ? null
                           : () {
-                              final byName = {for (final s in list) s.name: s};
-                              for (final name in _selected) {
-                                final spot = byName[name];
-                                if (spot == null) continue;
-                                widget.wizard.addCatalogSpotToDay(
-                                  spot,
-                                  widget.dayIndex,
-                                );
-                              }
+                              final spots = [
+                                for (final r in list)
+                                  if (_selected.contains(r.spot.name)) r.spot,
+                              ];
+                              widget.wizard.addSpotsInRouteOrder(
+                                spots,
+                                preferredDay: widget.dayIndex,
+                              );
                               Navigator.pop(context);
                             },
                       child: Text(
                         _selected.isEmpty
-                            ? 'Add spot'
-                            : 'Add ${_selected.length} spot${_selected.length == 1 ? '' : 's'}',
+                            ? 'Add to Day ${widget.dayIndex + 1}'
+                            : 'Add ${_selected.length} to Day ${widget.dayIndex + 1}',
                       ),
                     ),
                   ),

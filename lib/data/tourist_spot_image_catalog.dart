@@ -262,8 +262,9 @@ class TouristSpotImageCatalog {
       _put(map, e.key, e.value);
     }
     for (final seed in kDefaultTouristSpotSeeds) {
+      // Only map by spot doc id — never by municipalityId, or every spot in
+      // that LGU inherits the first seed's photo.
       _put(map, seed.docId, seed.imageUrl);
-      _put(map, seed.municipalityId, seed.imageUrl);
     }
     for (final spot in kMockSpots) {
       final img = spot.imageUrl.trim();
@@ -345,6 +346,9 @@ class TouristSpotImageCatalog {
   }
 
   /// Bundled asset for a municipality or spot id (no network).
+  ///
+  /// Looks up **this spot's** id/name first. Municipality heroes are last-resort
+  /// fallbacks only — never treat a nearby-hotel or other-spot photo as shared.
   static String? bundledAssetFor({
     String? spotId,
     String? municipalityId,
@@ -355,20 +359,15 @@ class TouristSpotImageCatalog {
       final rawSid = sid.toLowerCase().startsWith('lgu_')
           ? sid.substring(4)
           : sid;
-      final midFromSid = normalizeMunicipalityId(rawSid);
-      if (midFromSid.isNotEmpty) {
-        final flat = kMunicipalityAssetById[midFromSid] ??
-            kMunicipalityAssetById[_slug(midFromSid)];
-        if (flat != null) return flat;
-      }
-
-      final gallery = galleryAssetsFor(rawSid);
-      if (gallery.isNotEmpty) return gallery.first;
+      // Prefer exact spot doc / slug matches before municipality-id heuristics.
       final direct = kMunicipalityAssetById[sid] ??
-          kMunicipalityAssetById[_slug(sid)];
+          kMunicipalityAssetById[_slug(sid)] ??
+          kMunicipalityAssetById[rawSid] ??
+          kMunicipalityAssetById[_slug(rawSid)];
       if (direct != null) return direct;
-      final fromDoc = byDocId[sid] ?? byDocId[_slug(sid)];
-      if (fromDoc != null && fromDoc.startsWith(MisamisOccidentalImages.kPrefix)) {
+      final fromDoc = byDocId[sid] ?? byDocId[_slug(sid)] ?? byDocId[rawSid];
+      if (fromDoc != null &&
+          fromDoc.startsWith(MisamisOccidentalImages.kPrefix)) {
         return fromDoc;
       }
     }
@@ -380,16 +379,9 @@ class TouristSpotImageCatalog {
           fromName.startsWith(MisamisOccidentalImages.kPrefix)) {
         return fromName;
       }
-      final midFromName = getMunicipalityIdFromName(name);
-      if (midFromName.isNotEmpty) {
-        final flat = kMunicipalityAssetById[midFromName];
-        if (flat != null) return flat;
-      }
     }
 
-    final mid = normalizeMunicipalityId(
-      municipalityId ?? getMunicipalityIdFromName(spotName),
-    );
+    final mid = normalizeMunicipalityId(municipalityId);
     if (mid.isNotEmpty) {
       return municipalityHeroAsset(mid);
     }
@@ -405,15 +397,11 @@ class TouristSpotImageCatalog {
     return null;
   }
 
-  /// Best display URL for a loaded [TouristSpotFirestore] — remote/bundled first.
+  /// Best display URL for a loaded [TouristSpotFirestore].
+  ///
+  /// Firestore `image` / `image_url` always wins so spots never inherit another
+  /// destination's bundled or municipality hero photo.
   static String displayUrlForSpot(TouristSpotFirestore spot) {
-    final bundled = bundledAssetFor(
-      spotId: spot.id,
-      municipalityId: spot.municipalityId,
-      spotName: spot.name,
-    );
-    if (bundled != null) return SupabaseStorageConfig.resolve(bundled);
-
     final fromDb = firebaseImageUrl(spot.image);
     if (fromDb != null) return SupabaseStorageConfig.resolve(fromDb);
 
@@ -479,22 +467,19 @@ class TouristSpotImageCatalog {
   }
 
   /// Best image for a Firestore `tourist_spots` document.
+  ///
+  /// Saved `image_url` / `image` on the document is authoritative. Catalog /
+  /// municipality heroes are fallbacks only when that spot has no photo.
   static String resolveForFirestoreDoc({
     required String docId,
     required Map<String, dynamic> data,
   }) {
-    final bundled = bundledAssetFor(
-      spotId: docId,
-      municipalityId: data['municipalityId'] as String?,
-      spotName: data['name'] as String?,
-    );
-    if (bundled != null) return SupabaseStorageConfig.resolve(bundled);
-
     final fromData = TouristSpotFirestore.readImageUrl(data);
     final fromDb = firebaseImageUrl(fromData);
     if (fromDb != null) return SupabaseStorageConfig.resolve(fromDb);
 
     return displayUrl(
+      preferred: fromData,
       spotId: docId,
       municipalityId: data['municipalityId'] as String?,
       spotName: data['name'] as String?,

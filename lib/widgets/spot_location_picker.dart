@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
@@ -207,7 +206,7 @@ class _SpotLocationPickerState extends State<SpotLocationPicker> {
         _searching = false;
         _hits = const [];
         _searchMessage =
-            'Location search is unavailable. Use Get Location or move the pin.';
+            'Location search is unavailable. Use Get Current Location or move the pin.';
       });
     }
   }
@@ -340,7 +339,7 @@ class _SpotLocationPickerState extends State<SpotLocationPicker> {
       final enabled = await Geolocator.isLocationServiceEnabled();
       if (!enabled) {
         _showLocationMessage(
-          'Location is turned off. Turn it on, then try Get Location again.',
+          'Location is turned off. Turn it on, then try Get Current Location again.',
         );
         return;
       }
@@ -357,15 +356,21 @@ class _SpotLocationPickerState extends State<SpotLocationPicker> {
       }
       final pos = await Geolocator.getCurrentPosition(
         locationSettings: LocationSettings(
-          accuracy: kIsWeb ? LocationAccuracy.medium : LocationAccuracy.high,
-          timeLimit: const Duration(seconds: 8),
+          accuracy: LocationAccuracy.high,
+          timeLimit: const Duration(seconds: 15),
         ),
       );
       if (!mounted) return;
+      if (pos.latitude.abs() <= 1e-6 && pos.longitude.abs() <= 1e-6) {
+        _showLocationMessage(
+          'GPS returned an invalid position. Try again outdoors or tap the map.',
+        );
+        return;
+      }
       _placePin(
         pos.latitude,
         pos.longitude,
-        'Pinned at your current location. Drag or tap the map to adjust it.',
+        'Pinned at your current GPS location. Drag or tap the map to adjust it.',
       );
     } catch (_) {
       _showLocationMessage(
@@ -381,7 +386,7 @@ class _SpotLocationPickerState extends State<SpotLocationPicker> {
     final lng = _hasValidPin(_lat, _lng) ? _lng : widget.fallbackLongitude;
     if (!_hasValidPin(lat, lng)) {
       _showLocationMessage(
-        'Search a place or use Get Location, then drag or tap the map.',
+        'Search a place or use Get Current Location, then drag or tap the map.',
       );
       return;
     }
@@ -517,49 +522,50 @@ class _SpotLocationPickerState extends State<SpotLocationPicker> {
               border: Border.all(color: accent.withValues(alpha: 0.3)),
             ),
             child: Text(
-              'Search a place or use Get Location to drop the pin.',
+              'Search a place or use Get Current Location to drop the pin.',
               textAlign: TextAlign.center,
               style: TextStyle(color: Colors.grey.shade700),
             ),
           ),
         const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: _busy ? null : _useDeviceGps,
-                icon: _busy
-                    ? SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: accent,
-                        ),
-                      )
-                    : Icon(Icons.my_location_rounded, color: accent),
-                label: Text(_busy ? 'Getting location…' : 'Get Location'),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: accent,
-                  side: BorderSide(color: accent.withValues(alpha: 0.55)),
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                ),
-              ),
+        FilledButton.icon(
+          onPressed: _busy ? null : _useDeviceGps,
+          icon: _busy
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
+                )
+              : const Icon(Icons.my_location_rounded, size: 20),
+          label: Text(
+            _busy ? 'Getting current location…' : 'Get Current Location',
+          ),
+          style: FilledButton.styleFrom(
+            backgroundColor: accent,
+            foregroundColor: Colors.white,
+            disabledBackgroundColor: accent.withValues(alpha: 0.55),
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
             ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: _busy ? null : _adjustPin,
-                icon: Icon(Icons.tune_rounded, color: accent),
-                label: const Text('Adjust Pin'),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: accent,
-                  side: BorderSide(color: accent.withValues(alpha: 0.55)),
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                ),
-              ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: _busy ? null : _adjustPin,
+          icon: Icon(Icons.tune_rounded, color: accent),
+          label: const Text('Adjust Pin on Map'),
+          style: OutlinedButton.styleFrom(
+            foregroundColor: accent,
+            side: BorderSide(color: accent.withValues(alpha: 0.55)),
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
             ),
-          ],
+          ),
         ),
         const SizedBox(height: 12),
         Row(

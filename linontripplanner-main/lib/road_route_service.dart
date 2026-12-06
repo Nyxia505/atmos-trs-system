@@ -208,19 +208,35 @@ Future<DirectionsResult> getOrderedRoadRoute(
   for (var i = 0; i < legs.length; i++) {
     final from = stops[i];
     final to = stops[i + 1];
-    final leg = legs[i];
-    final segment = leg.polyline;
+    var leg = legs[i];
+    var segment = leg.polyline;
+    // Retry direct A→B if the town-anchored leg failed (common for last-mile
+    // spots like beaches / barangay endpoints).
     if (segment == null || segment.length < 2) {
-      return DirectionsResult(
-        errorStatus: leg.errorStatus ?? 'NO_ROUTE',
-        errorMessage: leg.errorMessage ??
-            'No valid road route from ${from.place} to ${to.place}.',
-      );
+      leg = await _cachedDirections([from.point, to.point]);
+      segment = leg.polyline;
+    }
+    if (segment == null || segment.length < 2) {
+      // Keep the overall line continuous — connect to the pin even if routing
+      // could not resolve this leg (straight fallback for that segment only).
+      if (merged.isEmpty) {
+        merged.add(from.point);
+      }
+      if (!_nearlySameLatLng(merged.last, to.point)) {
+        merged.add(to.point);
+      }
+      haveMeters = false;
+      haveSeconds = false;
+      continue;
     }
     if (merged.isEmpty) {
       merged.addAll(segment);
     } else {
       merged.addAll(segment.skip(1));
+    }
+    // Snap each leg onto the actual stop so the blue line reaches the pin.
+    if (!_nearlySameLatLng(merged.last, to.point)) {
+      merged.add(to.point);
     }
     if (leg.distanceMeters == null) {
       haveMeters = false;
@@ -233,11 +249,29 @@ Future<DirectionsResult> getOrderedRoadRoute(
       seconds += leg.durationSeconds!;
     }
   }
+  if (merged.length < 2) {
+    return DirectionsResult(
+      errorStatus: 'NO_ROUTE',
+      errorMessage:
+          'No valid road route from ${stops.first.place} to ${stops.last.place}.',
+    );
+  }
+  if (!_nearlySameLatLng(merged.first, stops.first.point)) {
+    merged.insert(0, stops.first.point);
+  }
+  if (!_nearlySameLatLng(merged.last, stops.last.point)) {
+    merged.add(stops.last.point);
+  }
   return DirectionsResult(
     polyline: merged,
     distanceMeters: haveMeters ? meters : null,
     durationSeconds: haveSeconds ? seconds : null,
   );
+}
+
+bool _nearlySameLatLng(LatLng a, LatLng b) {
+  return (a.latitude - b.latitude).abs() < 1e-5 &&
+      (a.longitude - b.longitude).abs() < 1e-5;
 }
 
 /// Computes the road route from [start] to [end], going [direction] around
@@ -255,6 +289,20 @@ Future<RoadRoute?> fetchRoadRoute(
   final towns =
       municipalitiesOnRoadBetween(start, end, direction: direction) ??
       [start, end];
+
+  // Same municipality (or single-town path): local loop — no inter-town
+  // waypoints. Avoids sublist(1, 0) crash when towns == [start].
+  if (towns.length < 2 ||
+      start.name.trim().toLowerCase() == end.name.trim().toLowerCase()) {
+    return RoadRoute._(
+      municipalities: [start],
+      polyline: [startPoint, endPoint],
+      followsRoads: false,
+      distanceKm: 0,
+      drivingMinutes: 0,
+    );
+  }
+
   final waypoints = <LatLng>[
     startPoint,
     for (final m in towns.sublist(1, towns.length - 1))

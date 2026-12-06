@@ -8,6 +8,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:smooth_page_indicator/smooth_page_indicator.dart';
 import 'data.dart';
+import 'services/supabase_image_library.dart'
+    show ensureSupabaseImageIndexLoaded;
 import 'widgets/municipality_image.dart';
 import 'municipality_detail_screen.dart';
 import 'municipality_list_screen.dart';
@@ -24,8 +26,10 @@ import 'services/tourism_session.dart';
 import 'services/saved_trip_store.dart';
 import 'services/home_personalization_service.dart';
 import 'services/home_recommendation_service.dart';
+import 'services/most_visited_tourist_spots_service.dart';
 import 'services/spot_interaction_history.dart';
 import 'services/tourist_spot_unique_views_service.dart';
+import 'tourist_plan/tourist_trip_planner_screen.dart';
 import 'widgets/responsive_layout.dart';
 import 'widgets/tourism_plan_ui.dart';
 import 'widgets/profile_header_photo.dart';
@@ -202,12 +206,49 @@ class _HomeScreenState extends State<HomeScreen> {
         .addListener(_onCatalogOrPersonalizationChanged);
     SpotInteractionHistoryStore.instance.revision
         .addListener(_onCatalogOrPersonalizationChanged);
+    MostVisitedTouristSpotsService.instance.revision
+        .addListener(_onMostVisitedChanged);
     tourismShellTabRequest.addListener(_onShellTabRequest);
+    MostVisitedTouristSpotsService.instance.retain();
     unawaited(SavedTripStore.instance.ensureLoaded());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _syncBannerPageWithListAndRestartAutoPlay();
+      unawaited(_prefetchHomeImages());
     });
+    // Warm Storage index early so municipality avatars resolve without waiting
+    // on the first paint of each circle.
+    unawaited(ensureSupabaseImageIndexLoaded());
     _reloadHomeDataFromFirestore();
+  }
+
+  Future<void> _prefetchHomeImages() async {
+    if (!mounted) return;
+    final featured = _displayFeaturedSpots;
+    final suggested = HomeRecommendationService.instance
+        .recommendedSpots(limit: 9);
+    // Featured first (above the fold), then suggested cards.
+    await prefetchTouristSpotImages(
+      context,
+      featured,
+      limit: 4,
+      memCacheWidth: kFeaturedBannerMemCacheWidth,
+      memCacheHeight: 560,
+    );
+    if (!mounted) return;
+    await prefetchTouristSpotImages(
+      context,
+      suggested,
+      limit: 6,
+      memCacheWidth: kSpotCardMemCacheWidth,
+      memCacheHeight: kSpotCardMemCacheHeight,
+    );
+  }
+
+  void _onMostVisitedChanged() {
+    if (!mounted) return;
+    setState(() {});
+    // Re-rank Suggested when live QR visit stats change.
+    unawaited(HomePersonalizationService.instance.refresh());
   }
 
   void _selectShellTab(int index) {
@@ -261,6 +302,7 @@ class _HomeScreenState extends State<HomeScreen> {
       setState(() {});
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _syncBannerPageWithListAndRestartAutoPlay();
+        unawaited(_prefetchHomeImages());
       });
     } catch (_) {
       // Keep existing in-memory fallback if Firestore read fails.
@@ -316,7 +358,10 @@ class _HomeScreenState extends State<HomeScreen> {
         .removeListener(_onCatalogOrPersonalizationChanged);
     SpotInteractionHistoryStore.instance.revision
         .removeListener(_onCatalogOrPersonalizationChanged);
+    MostVisitedTouristSpotsService.instance.revision
+        .removeListener(_onMostVisitedChanged);
     tourismShellTabRequest.removeListener(_onShellTabRequest);
+    MostVisitedTouristSpotsService.instance.release();
     _homeUiTick.dispose();
     _bannerAutoPlayTimer?.cancel();
     _searchController.dispose();
@@ -463,6 +508,7 @@ class _HomeScreenState extends State<HomeScreen> {
             listenable: Listenable.merge([
               tourismCatalogRevision,
               HomePersonalizationService.instance.revision,
+              MostVisitedTouristSpotsService.instance.revision,
               if (tabIndex == 0) _homeUiTick,
             ]),
             builder: rootBuilder,
@@ -622,7 +668,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           _buildSectionHeader(
                             _isSearching
                                 ? 'Tourist Spots'
-                                : 'Recommended for You',
+                                : 'Suggested Tourist Spots',
                             onTap: () => _openBottomTab(1),
                           ),
                           const SizedBox(height: 12),
@@ -645,7 +691,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           const SizedBox(height: 12),
                         ] else if (!_isSearching && allSpots.isNotEmpty) ...[
                           _buildSectionHeader(
-                            'Recommended for You',
+                            'Suggested Tourist Spots',
                             onTap: () => _openBottomTab(1),
                           ),
                           const SizedBox(height: 12),
@@ -795,6 +841,16 @@ class _HomeScreenState extends State<HomeScreen> {
           itemCount: recommended.length,
           itemBuilder: (context, index) {
             final spot = recommended[index];
+            final visits =
+                MostVisitedTouristSpotsService.instance.visitCountForSpot(spot);
+            final isMostVisited = visits > 0 &&
+                MostVisitedTouristSpotsService.instance
+                    .top(limit: 8)
+                    .any(
+                      (r) =>
+                          normalizeTourismNameKey(r.spot.name) ==
+                          normalizeTourismNameKey(spot.name),
+                    );
             return GestureDetector(
               key: ValueKey('rec-${spot.firestoreDocId ?? spot.name}'),
               onTap: () {
@@ -808,11 +864,40 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 );
               },
-              child: _SpotCard(spot: spot),
+              onLongPress: () => _addSpotToItinerary(spot),
+              child: _SpotCard(
+                spot: spot,
+                highlightMostVisited: isMostVisited,
+                qrVisitCount: visits > 0 ? visits : null,
+              ),
             );
           },
         );
       },
+    );
+  }
+
+  void _addSpotToItinerary(TouristSpot spot) {
+    queueSpotForItinerary(spot.name);
+    unawaited(
+      SpotInteractionHistoryStore.instance.recordItinerarySpots([spot]),
+    );
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Added “${spot.displayName}” to itinerary'),
+        action: SnackBarAction(
+          label: 'Plan',
+          onPressed: () {
+            Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => TouristTripPlannerScreen(
+                  initialSpots: [spot],
+                ),
+              ),
+            );
+          },
+        ),
+      ),
     );
   }
 
@@ -923,8 +1008,8 @@ class _HomeScreenState extends State<HomeScreen> {
               size: 68,
               image: buildMunicipalityImageForMunicipality(
                 m,
-                memCacheWidth: 200,
-                memCacheHeight: 200,
+                memCacheWidth: kMunicipalityAvatarMemCache,
+                memCacheHeight: kMunicipalityAvatarMemCache,
                 fallback: const Center(
                   child: Icon(
                     Icons.location_city_rounded,
@@ -955,6 +1040,8 @@ class _FeaturedTouristCard extends StatelessWidget {
       children: [
         buildTouristSpotProfileImage(
           spot,
+          memCacheWidth: kFeaturedBannerMemCacheWidth,
+          memCacheHeight: 560,
           fallback: Container(
             decoration: const BoxDecoration(
               gradient: LinearGradient(
@@ -1039,7 +1126,14 @@ class _FeaturedTouristCard extends StatelessWidget {
 
 class _SpotCard extends StatelessWidget {
   final TouristSpot spot;
-  const _SpotCard({required this.spot});
+  final bool highlightMostVisited;
+  final int? qrVisitCount;
+
+  const _SpotCard({
+    required this.spot,
+    this.highlightMostVisited = false,
+    this.qrVisitCount,
+  });
 
   Widget _spotImagePlaceholder() {
     return Container(
@@ -1071,8 +1165,8 @@ class _SpotCard extends StatelessWidget {
           children: [
             buildTouristSpotProfileImage(
               spot,
-              memCacheWidth: 360,
-              memCacheHeight: 480,
+              memCacheWidth: kSpotCardMemCacheWidth,
+              memCacheHeight: kSpotCardMemCacheHeight,
               fallback: _spotImagePlaceholder(),
             ),
             Positioned(
@@ -1097,55 +1191,103 @@ class _SpotCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    ValueListenableBuilder<int>(
-                      valueListenable:
-                          TouristSpotUniqueViewsService.instance.revision,
-                      builder: (context, _, child) {
-                        final views =
-                            TouristSpotUniqueViewsService.instance;
-                        final confirmed = views.hasConfirmedCountForSpot(spot);
-                        final count = views.displayCountForSpot(spot);
-                        // Never flash "0 views" while Firestore is still
-                        // loading after login/logout. Show confirmed totals
-                        // only (including a real zero).
-                        final label = confirmed && count != null
-                            ? formatUniqueViewCount(count)
-                            : '…';
-                        return Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.45),
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        if (highlightMostVisited)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
                               color: AppColors.primary,
-                              width: 1.2,
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: const Text(
+                              'Most visited',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w800,
+                              ),
                             ),
                           ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                Icons.visibility_outlined,
-                                size: 13,
+                        if (qrVisitCount != null)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.45),
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(
                                 color: AppColors.primary,
+                                width: 1.2,
                               ),
-                              const SizedBox(width: 4),
-                              Text(
-                                label,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  height: 1.1,
+                            ),
+                            child: Text(
+                              '$qrVisitCount QR visit${qrVisitCount == 1 ? '' : 's'}',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                height: 1.1,
+                              ),
+                            ),
+                          )
+                        else
+                          ValueListenableBuilder<int>(
+                            valueListenable:
+                                TouristSpotUniqueViewsService.instance.revision,
+                            builder: (context, _, child) {
+                              final views =
+                                  TouristSpotUniqueViewsService.instance;
+                              final confirmed =
+                                  views.hasConfirmedCountForSpot(spot);
+                              final count = views.displayCountForSpot(spot);
+                              final label = confirmed && count != null
+                                  ? formatUniqueViewCount(count)
+                                  : '…';
+                              return Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 4,
                                 ),
-                              ),
-                            ],
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.45),
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(
+                                    color: AppColors.primary,
+                                    width: 1.2,
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      Icons.visibility_outlined,
+                                      size: 13,
+                                      color: AppColors.primary,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      label,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        height: 1.1,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
                           ),
-                        );
-                      },
+                      ],
                     ),
                     const SizedBox(height: 6),
                     Text(

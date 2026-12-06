@@ -42,6 +42,15 @@ class TripPlanRouteMapPage extends StatefulWidget {
   /// Called with the road nearest-neighbor order so it can be saved.
   final void Function(List<List<TouristSpot>> orderedDays)? onOrderSaved;
 
+  /// Along-route catalog spots to show as discoverable markers.
+  final List<TouristSpot> discoverableSpots;
+
+  /// Spot name → km from the road polyline (for marker details).
+  final Map<String, double> distanceFromRouteKm;
+
+  /// When the user taps Add on a discoverable marker.
+  final void Function(TouristSpot spot)? onAddDiscoverableSpot;
+
   const TripPlanRouteMapPage({
     super.key,
     required this.start,
@@ -56,6 +65,9 @@ class TripPlanRouteMapPage extends StatefulWidget {
     this.lockedDayIndexes = const {},
     this.lockedEndSpotNames = const {},
     this.onOrderSaved,
+    this.discoverableSpots = const [],
+    this.distanceFromRouteKm = const {},
+    this.onAddDiscoverableSpot,
   });
 
   @override
@@ -257,19 +269,19 @@ class _TripPlanRouteMapPageState extends State<TripPlanRouteMapPage> {
 
   _DisplayedRoute _routeFor(int? dayIndex) {
     final nodes = _nodesFor(dayIndex);
-    // Tourist itinerary waypoints only (bus hubs use onRoad: false).
-    final roadNodes = [
-      for (final node in nodes)
-        if (node.onRoad && !node.isBus) node,
-    ];
-    final start = roadNodes.isEmpty
-        ? (nodes.isEmpty ? null : nodes.first)
-        : roadNodes.first;
-    final end = roadNodes.length < 2 ? null : roadNodes.last;
-    final stops = <RoadStop>[
-      for (final node in roadNodes) (place: node.place, point: node.point),
-    ];
     final spots = _spotsFor(dayIndex);
+    // Polyline waypoints = every itinerary tourist spot with coordinates
+    // (including onRoad:false). Bus hubs stay markers only — never drop the
+    // last spot (e.g. El Triunfo) from the blue road line.
+    final spotNodes = [
+      for (final node in nodes)
+        if (!node.isBus && node.spot != null) node,
+    ];
+    final start = spotNodes.isEmpty ? null : spotNodes.first;
+    final end = spotNodes.isEmpty ? null : spotNodes.last;
+    final stops = <RoadStop>[
+      for (final node in spotNodes) (place: node.place, point: node.point),
+    ];
 
     // Transport markers: nearby known hubs + any itinerary bus nodes.
     final buses = transportMarkersNearSpots(
@@ -310,6 +322,17 @@ class _TripPlanRouteMapPageState extends State<TripPlanRouteMapPage> {
   bool _samePoint(LatLng a, LatLng b) {
     return (a.latitude - b.latitude).abs() < 1e-5 &&
         (a.longitude - b.longitude).abs() < 1e-5;
+  }
+
+  /// Map pins = itinerary day spots only (Day 1 / 2 / 3…), never the full
+  /// along-route catalog.
+  List<TouristSpot> _mergeMapSpots(List<TouristSpot> itinerary) {
+    final out = <TouristSpot>[];
+    final seen = <String>{};
+    for (final s in itinerary) {
+      if (seen.add(s.name)) out.add(s);
+    }
+    return out;
   }
 
   @override
@@ -423,19 +446,32 @@ class _TripPlanRouteMapPageState extends State<TripPlanRouteMapPage> {
                     key: _mapKey,
                     start: widget.start,
                     end: widget.end,
-                    spots: displayed.spots,
+                    spots: _mergeMapSpots(displayed.spots),
                     budget: widget.budget,
                     exactBudgetSpotNames: widget.exactBudgetSpotNames,
                     direction: widget.direction,
                     visitStops: displayed.stops,
-                    startPinPoint: displayed.startPoint,
-                    startPinDetail: displayed.startDetail,
-                    endPinPoint: displayed.endPoint,
-                    endPinDetail: displayed.endDetail,
+                    startPinPoint: displayed.startPoint ??
+                        getMunicipalityCoordinates(widget.start),
+                    startPinTitle: 'Starting Point',
+                    startPinDetail: displayed.startDetail.isNotEmpty
+                        ? displayed.startDetail
+                        : widget.start.name,
+                    endPinPoint: displayed.endPoint ??
+                        getMunicipalityCoordinates(widget.end),
+                    endPinTitle: 'End Point',
+                    endPinDetail: displayed.endDetail.isNotEmpty
+                        ? displayed.endDetail
+                        : widget.end.name,
                     busMarkers: displayed.buses,
                     showTouristSpots: _showTouristSpots,
                     showBusStops: _showBusStops,
                     showBusTerminals: _showBusTerminals,
+                    // Every pin on the map is already on a day plan.
+                    itinerarySpotNames: {
+                      for (final s in displayed.spots) s.name,
+                    },
+                    distanceFromRouteKm: widget.distanceFromRouteKm,
                   ),
           ),
         ],

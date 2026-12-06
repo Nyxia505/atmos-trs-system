@@ -1,20 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 
-/// Google Maps–style trip route line (solid blue, rounded joins).
+/// Trip route line — solid blue (not brand orange), rounded joins.
 abstract final class TripRouteStyle {
-  static const Color routeBlue = Color(0xFF4285F4);
-  static const Color routeBlueDark = Color(0xFF1A73E8);
+  static const Color routeBlue = Color(0xFF1565C0);
+  static const Color routeBlueDark = Color(0xFF0D47A1);
 
   static int routeWidth({required bool compact, required bool roadLine}) {
-    if (roadLine) return compact ? 5 : 7;
-    return compact ? 4 : 6;
+    if (roadLine) return compact ? 3 : 4;
+    return compact ? 3 : 4;
   }
 
   static int routeCasingWidth({required bool compact}) =>
-      compact ? 7 : 9;
+      compact ? 5 : 6;
 
-  /// Road-following route (Directions API) — thick solid blue like Google Maps.
+  /// Road-following route (Directions API) — natural-width solid blue.
   static Set<Polyline> googleRoadPolylines(
     List<LatLng> points, {
     required bool compact,

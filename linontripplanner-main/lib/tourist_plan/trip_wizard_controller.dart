@@ -12,11 +12,15 @@ import '../municipal_road_distances.dart';
 import '../municipality_bus_terminals.dart';
 import '../municipality_coordinates.dart';
 import '../road_route_service.dart';
+import '../services/most_visited_tourist_spots_service.dart';
+import '../services/road_travel_service.dart';
 import '../services/saved_trip_store.dart';
 import '../services/spot_interaction_history.dart';
 import '../trip_planner_utils.dart';
 import '../trip_route_fare_service.dart';
 import '../trip_preferences_store.dart';
+import 'day_timeline_schedule.dart';
+import 'nearby_stay.dart';
 import 'tourist_travel_estimates.dart';
 
 enum TripWizardStep {
@@ -68,13 +72,36 @@ class TripWizardController extends ChangeNotifier {
 
   bool loadingRoute = false;
   String? routeError;
-  bool showAllNearby = false;
+  /// When false, interest-matched along-route spots are preferred in lists.
+  /// Default true so every corridor spot is discoverable.
+  bool showAllNearby = true;
+
+  /// Max km from the road polyline for a spot to count as “along the route”.
+  static double maxDistanceFromRouteKm = 22;
   String? categoryFilter;
   String spotSearch = '';
 
   /// Insight from CBF → Weighted Scoring → Greedy day plan.
   String? algorithmInsight;
   bool loadingDayPlan = false;
+
+  /// When false, the "Where to Stay Tonight?" block is hidden for every day.
+  bool showNearbyStays = true;
+
+  /// When false (default), only the chosen / closest stay is shown; user can expand.
+  bool showAllNearbyStays = false;
+
+  /// Soft closest-stay hint after Suggest plan (never wipes a user choice).
+  final Map<int, NearbyStay> suggestedStayByDay = {};
+
+  /// User-picked lodging per day. Persists until the user clears it.
+  final Map<int, NearbyStay> chosenStayByDay = {};
+
+  /// Per-day road routing estimates (ORS/OSRM/Google). Indexed by day.
+  final Map<int, TouristRouteEstimate> _roadEstimatesByDay = {};
+  bool loadingRoadTravel = false;
+  String? roadTravelError;
+  int _roadTravelRequestId = 0;
 
   /// Inclusive calendar days. Aug 27–30 → 4 days (27, 28, 29, 30).
   int get tripDays {
@@ -111,14 +138,20 @@ class TripWizardController extends ChangeNotifier {
 
   bool get needsAccommodation => nights >= 1;
 
+  /// True when start and end are the same municipality (local loop trip).
+  bool get isLocalMunicipalityTrip {
+    final s = start;
+    final e = end;
+    if (s == null || e == null) return false;
+    return s.name.trim().toLowerCase() == e.name.trim().toLowerCase();
+  }
+
   bool get canContinueFromTripInfo {
     if (start == null || end == null) return false;
-    if (start!.name == end!.name) return false;
     if (arrivalDate == null) return false;
     if (departureDate == null && (explicitDayCount == null || explicitDayCount! < 1)) {
       return false;
     }
-    if (budgetPhp <= 0) return false;
     if (travelers < 1) return false;
     if (interests.isEmpty) return false;
     if (routeOptions.isNotEmpty && routeDirection == null) return false;
@@ -128,15 +161,11 @@ class TripWizardController extends ChangeNotifier {
   String? tripInfoValidationError() {
     if (start == null) return 'Choose a starting point.';
     if (end == null) return 'Choose an endpoint / final destination.';
-    if (start!.name == end!.name) {
-      return 'Starting point and endpoint must be different.';
-    }
     if (arrivalDate == null) return 'Choose your travel / arrival date.';
     if (departureDate == null &&
         (explicitDayCount == null || explicitDayCount! < 1)) {
       return 'Set an end date or number of days.';
     }
-    if (budgetPhp <= 0) return 'Enter a total budget greater than PHP 0.';
     if (travelers < 1) return 'Enter at least 1 traveler.';
     if (interests.isEmpty) return 'Select at least one interest / category.';
     if (routeOptions.isNotEmpty && routeDirection == null) {
@@ -257,7 +286,78 @@ class TripWizardController extends ChangeNotifier {
     if (kTransportModes.contains(mode)) {
       transportMode = mode;
       notifyListeners();
+      unawaited(refreshRoadTravelEstimates());
     }
+  }
+
+  /// Refresh road distance / duration for every day from the routing stack.
+  Future<void> refreshRoadTravelEstimates() async {
+    final requestId = ++_roadTravelRequestId;
+    loadingRoadTravel = true;
+    roadTravelError = null;
+    notifyListeners();
+    try {
+      final days = spotsByDay;
+      final next = <int, TouristRouteEstimate>{};
+      String? err;
+      for (var i = 0; i < days.length; i++) {
+        final spots = days[i];
+        if (spots.length < 2 &&
+            !(isLocalMunicipalityTrip && spots.isNotEmpty)) {
+          next[i] = TouristRouteEstimate(
+            legs: const [],
+            mode: transportMode,
+            tourists: travelers,
+          );
+          continue;
+        }
+        final estimate = await buildRouteEstimateFromRouting(
+          orderedStops: spots,
+          mode: transportMode,
+          tourists: travelers,
+          includeReturnToStart:
+              isLocalMunicipalityTrip && i == days.length - 1,
+          returnTo: _startReturnSpot(),
+        );
+        next[i] = estimate;
+        err ??= estimate.routeError;
+      }
+      if (requestId != _roadTravelRequestId) return;
+      _roadEstimatesByDay
+        ..clear()
+        ..addAll(next);
+      roadTravelError = err;
+    } catch (e) {
+      if (requestId != _roadTravelRequestId) return;
+      roadTravelError = 'Could not calculate road travel times.';
+      if (kDebugMode) debugPrint('refreshRoadTravelEstimates: $e');
+    } finally {
+      if (requestId == _roadTravelRequestId) {
+        loadingRoadTravel = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  /// Synthetic destination = start municipality center (return journey).
+  TouristSpot? _startReturnSpot() {
+    final s = start;
+    if (s == null) return null;
+    final c = getMunicipalityCoordinates(s);
+    if (c == null) return null;
+    final label =
+        s.shortName.trim().isNotEmpty ? s.shortName.trim() : s.name.trim();
+    return TouristSpot(
+      name: 'Return to $label',
+      priceRange: '',
+      imagePath: '',
+      location: s.name,
+      rating: 0,
+      description: '',
+      type: 'spot',
+      latitude: c.latitude,
+      longitude: c.longitude,
+    );
   }
 
   void toggleInterest(String interest) {
@@ -378,10 +478,85 @@ class TripWizardController extends ChangeNotifier {
     return list;
   }
 
-  // ---------------------------------------------------------------------------
-  // Nearest Neighbor itinerary: each day starts where the previous day ended
-  // and keeps moving to the closest unvisited spot.
-  // ---------------------------------------------------------------------------
+  /// Along-route suggestions not yet on any day (for discovery UI / map).
+  List<RouteSpotSuggestion> get unassignedAlongRouteSuggestions {
+    final used = assignedSpotNames;
+    return [
+      for (final r in visibleSuggestions)
+        if (!used.contains(r.spot.name)) r,
+    ];
+  }
+
+  /// Add one or more along-route spots into the itinerary in driving order.
+  /// Returns how many were newly added (duplicates skipped).
+  int addSpotsInRouteOrder(
+    Iterable<TouristSpot> spots, {
+    int? preferredDay,
+  }) {
+    _ensureDayBuckets();
+    final ordered = List<TouristSpot>.from(spots)
+      ..sort((a, b) {
+        final da = _routeProgressKm(a) ?? 9999;
+        final db = _routeProgressKm(b) ?? 9999;
+        return da.compareTo(db);
+      });
+    var added = 0;
+    for (final spot in ordered) {
+      if (assignedSpotNames.contains(spot.name)) continue;
+      var day = preferredDay ?? _bestDayForSpotAlongRoute(spot);
+      day = day.clamp(0, daySpotAssignments.length - 1);
+      // Find a day with capacity.
+      var placed = false;
+      for (var attempt = 0; attempt < tripDays; attempt++) {
+        final d = (day + attempt) % tripDays;
+        final err = assignSpotToDay(spot, d);
+        if (err == null) {
+          added++;
+          placed = true;
+          // Re-sort that day by road progress after insert.
+          _sortDayByRouteProgress(d);
+          break;
+        }
+      }
+      if (!placed) {
+        dayCapacityWarning =
+            'Some selected spots need more days (max $absoluteMaxSpotsPerDay/day).';
+      }
+    }
+    if (added > 0) notifyListeners();
+    return added;
+  }
+
+  int _bestDayForSpotAlongRoute(TouristSpot spot) {
+    final progress = _routeProgressKm(spot);
+    if (progress == null || tripDays <= 1) return 0;
+    final total = routeDistanceKm;
+    if (total == null || total <= 0) {
+      // Spread evenly by rank among current suggestions.
+      final idx = routeSuggestions.indexWhere((r) => r.spot.name == spot.name);
+      if (idx < 0) return 0;
+      return (idx * tripDays / routeSuggestions.length).floor().clamp(0, tripDays - 1);
+    }
+    return ((progress / total) * tripDays).floor().clamp(0, tripDays - 1);
+  }
+
+  void _sortDayByRouteProgress(int dayIndex) {
+    if (dayIndex < 0 || dayIndex >= daySpotAssignments.length) return;
+    final day = daySpotAssignments[dayIndex];
+    if (day.length < 2) return;
+    final lockedEnd = _lockedEndSpotNames[dayIndex];
+    TouristSpot? endSpot;
+    if (lockedEnd != null) {
+      final i = day.indexWhere((s) => s.name == lockedEnd);
+      if (i >= 0) endSpot = day.removeAt(i);
+    }
+    day.sort((a, b) {
+      final da = _routeProgressKm(a) ?? 9999;
+      final db = _routeProgressKm(b) ?? 9999;
+      return da.compareTo(db);
+    });
+    if (endSpot != null) day.add(endSpot);
+  }
 
   late final NearestNeighborItinerary<TouristSpot, TripPlace>
       _nearestNeighbor = NearestNeighborItinerary(
@@ -677,6 +852,7 @@ class TripWizardController extends ChangeNotifier {
       _pruneDaysToSelected();
     }
     notifyListeners();
+    await refreshRoadTravelEstimates();
   }
 
   String? _plannedRouteKey;
@@ -696,6 +872,7 @@ class TripWizardController extends ChangeNotifier {
     _pruneDaysToSelected();
     step = TripWizardStep.review;
     notifyListeners();
+    unawaited(refreshRoadTravelEstimates());
   }
 
   void goBack() {
@@ -915,6 +1092,9 @@ class TripWizardController extends ChangeNotifier {
   }
 
   /// Add [spot] to [dayIndex]. Moves it if it was on another day.
+  /// Soft day length used when auto-packing (stay + travel + meal).
+  static const int realisticDayMinutesBudget = 9 * 60; // 9 hours
+
   /// Hard-stops at [absoluteMaxSpotsPerDay] (4) per day.
   String? assignSpotToDay(TouristSpot spot, int dayIndex) {
     _ensureDayBuckets();
@@ -940,6 +1120,7 @@ class TripWizardController extends ChangeNotifier {
       day.add(spot);
     }
     notifyListeners();
+    _scheduleRoadRefresh();
     return null;
   }
 
@@ -966,6 +1147,7 @@ class TripWizardController extends ChangeNotifier {
       _trimAddedEmptyDays();
     }
     notifyListeners();
+    _scheduleRoadRefresh();
   }
 
   void moveSpotWithinDay(int dayIndex, int oldIndex, int newIndex) {
@@ -981,6 +1163,11 @@ class TripWizardController extends ChangeNotifier {
     _orderLockedDays.add(dayIndex);
     _lockedEndSpotNames.remove(dayIndex);
     notifyListeners();
+    _scheduleRoadRefresh();
+  }
+
+  void _scheduleRoadRefresh() {
+    unawaited(refreshRoadTravelEstimates());
   }
 
   Future<void> redistributeEvenly() => suggestRouteDayPlan();
@@ -991,12 +1178,93 @@ class TripWizardController extends ChangeNotifier {
   Future<void> suggestRouteDayPlan() async {
     loadingDayPlan = true;
     notifyListeners();
+    final visits = MostVisitedTouristSpotsService.instance;
+    visits.retain();
     try {
       if (routeSuggestions.isEmpty && start != null && end != null) {
         await calculateRouteAndSuggestions();
       }
-      _applyMostVisitedPlan();
+      await _waitForMostVisitedReady(visits);
+
+      final userDays = tripDays < 1 ? 1 : tripDays;
+      final local = isLocalMunicipalityTrip;
+      final candidates = _suggestPlanCandidates(
+        preferNearby: local || userDays == 1,
+      );
+      final capacity = userDays * absoluteMaxSpotsPerDay;
+      var pool = candidates.take(capacity).toList(growable: false);
+
+      final buckets = List.generate(userDays, (_) => <TouristSpot>[]);
+      if (pool.isEmpty) {
+        daySpotAssignments = buckets;
+        selectedSpots.clear();
+        _endedDays.clear();
+        _clearOrderLocks();
+        spotStartMinutesOverride.clear();
+        _userDayCount = userDays;
+        dayCapacityWarning = null;
+        algorithmInsight = local
+            ? 'No suitable tourist spots found in ${start?.shortName ?? start?.name ?? 'this municipality'} yet.'
+            : 'No most-visited spots with QR check-ins found along this route yet.';
+        suggestedStayByDay.clear();
+        // Keep chosenStayByDay — user picks are never auto-removed.
+        return;
+      }
+
+      // Prefetch real road legs so packing uses routing durations, not guesses.
+      await RoadTravelService.instance.prefetchSpotLegs(
+        stops: [
+          for (final s in pool)
+            (lat: s.latitude, lng: s.longitude, place: s.location),
+        ],
+        mode: transportMode,
+      );
+      if (local || userDays == 1) {
+        pool = await _orderSpotsByRoadFromStart(pool);
+      }
+
+      final packed = _packSpotsIntoSelectedDays(
+        ordered: pool,
+        days: userDays,
+      );
+      for (var d = 0; d < userDays; d++) {
+        buckets[d] = List<TouristSpot>.from(packed[d]);
+      }
+
+      daySpotAssignments = [
+        for (final day in buckets) List<TouristSpot>.from(day),
+      ];
+      _endedDays.clear();
+      _clearOrderLocks();
+      spotStartMinutesOverride.clear();
+      _userDayCount = userDays;
+
+      selectedSpots
+        ..clear()
+        ..addAll([for (final d in buckets) ...d]);
+
+      showNearbyStays = true;
+      showAllNearbyStays = false;
+      await _refreshSuggestedStaysForDays();
+
+      final placed = buckets.fold<int>(0, (sum, day) => sum + day.length);
+      final moreAvailable = candidates.length > placed;
+      final areaLabel = local
+          ? 'in ${start?.shortName.isNotEmpty == true ? start!.shortName : start!.name}'
+          : 'along your route';
+      dayCapacityWarning = moreAvailable
+          ? 'Showing $placed spot${placed == 1 ? '' : 's'} that fit '
+              'your $userDays day${userDays == 1 ? '' : 's'} (travel + visit time). '
+              'Add more days to include other popular stops $areaLabel.'
+          : null;
+      algorithmInsight = placed == 0
+          ? null
+          : 'Suggested $placed destination${placed == 1 ? '' : 's'} $areaLabel '
+              'for $userDays day${userDays == 1 ? '' : 's'}, '
+              'using road travel time, visit duration, and rest buffers.';
+      await refreshRoadTravelEstimates();
     } finally {
+      visits.release();
       loadingDayPlan = false;
       notifyListeners();
     }
@@ -1222,6 +1490,333 @@ class TripWizardController extends ChangeNotifier {
     return travelMinutesForKm(km, transportMode);
   }
 
+  /// Ordered candidate spots for Suggest plan (deduped).
+  /// Prefer QR most-visited; fill from route suggestions / local catalog.
+  List<TouristSpot> _suggestPlanCandidates({required bool preferNearby}) {
+    final visits = MostVisitedTouristSpotsService.instance;
+    final seen = <String>{};
+    final out = <TouristSpot>[];
+
+    void addAll(Iterable<TouristSpot> spots) {
+      for (final s in spots) {
+        if (!seen.add(s.name)) continue;
+        out.add(s);
+      }
+    }
+
+    addAll(mostVisitedSpotsAlongRoute());
+
+    // Fallback / fill: corridor or local municipality catalog spots.
+    final extras = <({TouristSpot spot, int visits, double nearKm})>[];
+    for (final r in routeSuggestions) {
+      if (seen.contains(r.spot.name)) continue;
+      extras.add((
+        spot: r.spot,
+        visits: visits.visitCountForSpot(r.spot),
+        nearKm: _distanceFromTripStartKm(r.spot) ?? r.distanceFromRouteKm,
+      ));
+    }
+    if (isLocalMunicipalityTrip && start != null) {
+      for (final spot in allSpots) {
+        if (seen.contains(spot.name)) continue;
+        if (!touristSpotBelongsToMunicipality(spot, start!)) continue;
+        extras.add((
+          spot: spot,
+          visits: visits.visitCountForSpot(spot),
+          nearKm: _distanceFromTripStartKm(spot) ?? 999,
+        ));
+      }
+    }
+    extras.sort((a, b) {
+      if (preferNearby) {
+        final byNear = a.nearKm.compareTo(b.nearKm);
+        if (byNear != 0) return byNear;
+      }
+      final byVisits = b.visits.compareTo(a.visits);
+      if (byVisits != 0) return byVisits;
+      final byInterest =
+          _interestScore(b.spot).compareTo(_interestScore(a.spot));
+      if (byInterest != 0) return byInterest;
+      return b.spot.rating.compareTo(a.spot.rating);
+    });
+    addAll(extras.map((e) => e.spot));
+
+    if (preferNearby && out.length > 1) {
+      return _orderSpotsByProximityFromStart(out);
+    }
+    return out;
+  }
+
+  double? _distanceFromTripStartKm(TouristSpot spot) {
+    final s = start;
+    if (s == null) return null;
+    final origin = getMunicipalityCoordinates(s);
+    final lat = spot.latitude;
+    final lng = spot.longitude;
+    if (origin != null && lat != null && lng != null) {
+      final cached = RoadTravelService.instance.cachedBetweenPoints(
+        origin,
+        LatLng(lat, lng),
+        mode: transportMode,
+      );
+      if (cached != null && cached.isResolved) return cached.distanceKm;
+    }
+    if (origin == null || lat == null || lng == null) {
+      return roadDistanceKmBetween(s.name, spot.location);
+    }
+    final road = roadDistanceKmBetween(s.name, spot.location);
+    if (road != null && road > 0) return road;
+    // Ranking-only fallback (not shown as itinerary road distance).
+    return haversineDistanceKm(
+          origin.latitude,
+          origin.longitude,
+          lat,
+          lng,
+        ) *
+        1.25;
+  }
+
+  /// Greedy nearest-next order from the start municipality (road-aware).
+  List<TouristSpot> _orderSpotsByProximityFromStart(List<TouristSpot> spots) {
+    if (spots.length <= 1) return List<TouristSpot>.from(spots);
+    final remaining = List<TouristSpot>.from(spots);
+    final ordered = <TouristSpot>[];
+    TouristSpot? prev;
+    while (remaining.isNotEmpty) {
+      var bestI = 0;
+      var bestD = double.infinity;
+      for (var i = 0; i < remaining.length; i++) {
+        final spot = remaining[i];
+        final d = prev == null
+            ? (_distanceFromTripStartKm(spot) ?? 9999)
+            : (_roadKmBetween(prev, spot) ?? 9999);
+        if (d < bestD) {
+          bestD = d;
+          bestI = i;
+        }
+      }
+      prev = remaining.removeAt(bestI);
+      ordered.add(prev);
+    }
+    return ordered;
+  }
+
+  /// Same as proximity order but awaits road legs first when cache is cold.
+  Future<List<TouristSpot>> _orderSpotsByRoadFromStart(
+    List<TouristSpot> spots,
+  ) async {
+    if (spots.length <= 1) return List<TouristSpot>.from(spots);
+    await RoadTravelService.instance.prefetchSpotLegs(
+      stops: [
+        for (final s in spots)
+          (lat: s.latitude, lng: s.longitude, place: s.location),
+      ],
+      mode: transportMode,
+    );
+    // Also prefetch start municipality → each spot for first-hop ranking.
+    final origin = start == null ? null : getMunicipalityCoordinates(start!);
+    if (origin != null) {
+      await Future.wait([
+        for (final s in spots)
+          if (s.latitude != null && s.longitude != null)
+            RoadTravelService.instance.legBetweenPoints(
+              origin,
+              LatLng(s.latitude!, s.longitude!),
+              mode: transportMode,
+              fromPlace: start!.name,
+              toPlace: s.location,
+            ),
+      ]);
+    }
+    return _orderSpotsByProximityFromStart(spots);
+  }
+
+  double? _roadKmBetween(TouristSpot a, TouristSpot b) {
+    final cached = RoadTravelService.instance.cachedBetweenSpots(
+      fromLat: a.latitude,
+      fromLng: a.longitude,
+      toLat: b.latitude,
+      toLng: b.longitude,
+      mode: transportMode,
+    );
+    if (cached != null && cached.isResolved) return cached.distanceKm;
+    return spotDistanceKm(a, b);
+  }
+
+  /// Pack spots into exactly [days] buckets using visit + road travel time.
+  /// Never creates extra days beyond [days].
+  List<List<TouristSpot>> _packSpotsIntoSelectedDays({
+    required List<TouristSpot> ordered,
+    required int days,
+  }) {
+    final n = days < 1 ? 1 : days;
+    final buckets = List.generate(n, (_) => <TouristSpot>[]);
+    if (ordered.isEmpty) return buckets;
+
+    var day = 0;
+    for (final spot in ordered) {
+      if (day >= n) break;
+
+      bool fits(List<TouristSpot> daySpots) {
+        if (daySpots.length >= absoluteMaxSpotsPerDay) return false;
+        final startMin = dayStartMinutesFor(day);
+        final budget = (kDefaultDayEndMinutes - startMin).clamp(60, 14 * 60);
+        final minutes = estimatePackedDayMinutes(
+          spots: daySpots,
+          transportMode: transportMode,
+          travelers: travelers,
+        );
+        return minutes <= budget;
+      }
+
+      final trial = [...buckets[day], spot];
+      if (fits(trial)) {
+        buckets[day].add(spot);
+        continue;
+      }
+      // Always keep at least one spot on a day (timeline soft-trims stay).
+      if (buckets[day].isEmpty) {
+        buckets[day].add(spot);
+        continue;
+      }
+      // Current day full — move to next selected day only (never invent days).
+      if (day + 1 >= n) break;
+      day++;
+      buckets[day].add(spot);
+    }
+    return buckets;
+  }
+
+  /// Closest lodging hint per day. Never overwrites or removes [chosenStayByDay].
+  Future<void> _refreshSuggestedStaysForDays() async {
+    suggestedStayByDay.clear();
+    final finder = NearbyStayFinder.instance;
+    for (var day = 0; day < daySpotAssignments.length; day++) {
+      final spots = daySpotAssignments[day];
+      if (spots.isEmpty) continue;
+      final stay = await finder.closest(spots.last);
+      if (stay != null) suggestedStayByDay[day] = stay;
+    }
+  }
+
+  void chooseStayForDay(int dayIndex, NearbyStay stay) {
+    chosenStayByDay[dayIndex] = stay;
+    showNearbyStays = true;
+    notifyListeners();
+  }
+
+  void clearChosenStayForDay(int dayIndex) {
+    if (!chosenStayByDay.containsKey(dayIndex)) return;
+    chosenStayByDay.remove(dayIndex);
+    notifyListeners();
+  }
+
+  NearbyStay? stayForDay(int dayIndex) =>
+      chosenStayByDay[dayIndex] ?? suggestedStayByDay[dayIndex];
+
+  void setShowNearbyStays(bool value) {
+    if (showNearbyStays == value) return;
+    showNearbyStays = value;
+    notifyListeners();
+  }
+
+  void setShowAllNearbyStays(bool value) {
+    if (showAllNearbyStays == value) return;
+    showAllNearbyStays = value;
+    notifyListeners();
+  }
+
+  /// Trip-area spots ranked by verified QR visits (highest first).
+  /// Spots with zero check-ins are excluded.
+  /// Local loop (start == end): only spots in that municipality.
+  List<TouristSpot> mostVisitedSpotsAlongRoute() {
+    final visits = MostVisitedTouristSpotsService.instance;
+    final local = isLocalMunicipalityTrip;
+    final localMuni = local ? start : null;
+    final onRouteMunis = <String>{
+      for (final m in municipalitiesOnRoute) ...[
+        m.name.trim().toLowerCase(),
+        if (m.shortName.trim().isNotEmpty) m.shortName.trim().toLowerCase(),
+      ],
+    };
+    if (localMuni != null) {
+      onRouteMunis.add(localMuni.name.trim().toLowerCase());
+      if (localMuni.shortName.trim().isNotEmpty) {
+        onRouteMunis.add(localMuni.shortName.trim().toLowerCase());
+      }
+    }
+    final seen = <String>{};
+    final scored = <({TouristSpot spot, int count})>[];
+
+    void consider(TouristSpot spot) {
+      if (localMuni != null &&
+          !touristSpotBelongsToMunicipality(spot, localMuni)) {
+        return;
+      }
+      if (!seen.add(spot.name)) return;
+      final count = visits.visitCountForSpot(spot);
+      if (count <= 0) return;
+      scored.add((spot: spot, count: count));
+    }
+
+    for (final r in routeSuggestions) {
+      consider(r.spot);
+    }
+    // Include QR most-visited destinations in municipalities on this route.
+    for (final row in visits.ranked) {
+      if (localMuni != null) {
+        if (touristSpotBelongsToMunicipality(row.spot, localMuni)) {
+          consider(row.spot);
+        }
+        continue;
+      }
+      final loc = row.municipality.trim().toLowerCase();
+      final spotLoc = row.spot.location.trim().toLowerCase();
+      final onRoute = onRouteMunis.any(
+        (m) =>
+            m.isNotEmpty &&
+            (loc.contains(m) ||
+                m.contains(loc) ||
+                spotLoc.contains(m) ||
+                m.contains(spotLoc)),
+      );
+      if (onRoute) consider(row.spot);
+    }
+
+    scored.sort((a, b) {
+      final byVisits = b.count.compareTo(a.count);
+      if (byVisits != 0) return byVisits;
+      if (local || tripDays == 1) {
+        final da = _distanceFromTripStartKm(a.spot) ?? 9999;
+        final db = _distanceFromTripStartKm(b.spot) ?? 9999;
+        final byNear = da.compareTo(db);
+        if (byNear != 0) return byNear;
+      }
+      return a.spot.name.compareTo(b.spot.name);
+    });
+    return [for (final e in scored) e.spot];
+  }
+
+  Future<void> _waitForMostVisitedReady(
+    MostVisitedTouristSpotsService visits,
+  ) async {
+    if (visits.ready) return;
+    final completer = Completer<void>();
+    void onRev() {
+      if (visits.ready && !completer.isCompleted) completer.complete();
+    }
+
+    visits.revision.addListener(onRev);
+    try {
+      await completer.future.timeout(
+        const Duration(seconds: 8),
+        onTimeout: () {},
+      );
+    } finally {
+      visits.revision.removeListener(onRev);
+    }
+  }
+
   void clearAllDayAssignments() {
     _ensureDayBuckets();
     for (final day in daySpotAssignments) {
@@ -1230,8 +1825,13 @@ class TripWizardController extends ChangeNotifier {
     _endedDays.clear();
     _clearOrderLocks();
     _trimAddedEmptyDays();
+    suggestedStayByDay.clear();
+    // Do not clear chosenStayByDay — lodging picks stay until the user removes them.
+    showAllNearbyStays = false;
     algorithmInsight = null;
+    _roadEstimatesByDay.clear();
     notifyListeners();
+    _scheduleRoadRefresh();
   }
 
   Future<void> calculateRouteAndSuggestions() async {
@@ -1245,6 +1845,18 @@ class TripWizardController extends ChangeNotifier {
 
     final requestId = ++_routeRequestId;
     try {
+      // Local loop: stay within the selected municipality only.
+      if (s.name.trim().toLowerCase() == e.name.trim().toLowerCase()) {
+        final route = await fetchRoadRoute(s, e);
+        if (requestId != _routeRequestId) return;
+        roadRoute = route;
+        routePoints = route?.polyline ?? const [];
+        municipalitiesOnRoute = [s];
+        routeSuggestions = _buildLocalMunicipalitySuggestions(s);
+        _logRouteSpots(0);
+        return;
+      }
+
       final route = await fetchRoadRoute(
         s,
         e,
@@ -1282,6 +1894,12 @@ class TripWizardController extends ChangeNotifier {
       debugPrint('calculateRouteAndSuggestions: $err\n$st');
       if (requestId != _routeRequestId) return;
       roadRoute = null;
+      if (s.name.trim().toLowerCase() == e.name.trim().toLowerCase()) {
+        municipalitiesOnRoute = [s];
+        routeSuggestions = _buildLocalMunicipalitySuggestions(s);
+        _logRouteSpots(0);
+        return;
+      }
       final byRoadTable = municipalitiesOnRoadBetween(
         s,
         e,
@@ -1335,6 +1953,33 @@ class TripWizardController extends ChangeNotifier {
     );
   }
 
+  /// Spots belonging to a single municipality (same start/end local trip).
+  List<RouteSpotSuggestion> _buildLocalMunicipalitySuggestions(
+    Municipality muni,
+  ) {
+    final out = <RouteSpotSuggestion>[];
+    final seen = <String>{};
+    for (final spot in allSpots) {
+      if (!touristSpotBelongsToMunicipality(spot, muni)) continue;
+      if (!seen.add(spot.name)) continue;
+      out.add(
+        RouteSpotSuggestion(
+          spot: spot,
+          distanceFromRouteKm: _distanceFromTripStartKm(spot) ?? 0,
+          municipality: muni,
+        ),
+      );
+    }
+    out.sort((a, b) {
+      final d = a.distanceFromRouteKm.compareTo(b.distanceFromRouteKm);
+      if (d != 0) return d;
+      final interest = _interestScore(b.spot).compareTo(_interestScore(a.spot));
+      if (interest != 0) return interest;
+      return b.spot.rating.compareTo(a.spot.rating);
+    });
+    return out;
+  }
+
   List<RouteSpotSuggestion> _buildSuggestions(
     List<Municipality> onRoute,
     List<LatLng> points,
@@ -1343,45 +1988,42 @@ class TripWizardController extends ChangeNotifier {
     for (final m in onRoute) {
       aliases.addAll(municipalityAliases(m));
     }
-
+    final maxKm = maxDistanceFromRouteKm;
     final out = <RouteSpotSuggestion>[];
-    for (final spot in allSpots) {
-      final loc = normalizeMunicipalityName(spot.location);
-      if (loc.isEmpty) continue;
+    final seen = <String>{};
 
-      Municipality? muni;
+    Municipality? muniFor(TouristSpot spot) {
+      final loc = normalizeMunicipalityName(spot.location);
       final spotIdx = roadTableIndexFor(spot.location);
       if (spotIdx != null) {
         for (final m in onRoute) {
-          if (_roadIndexOf(m) == spotIdx) {
-            muni = m;
-            break;
-          }
+          if (_roadIndexOf(m) == spotIdx) return m;
         }
-      } else {
-        final onCorridor = aliases.any(
+        for (final m in municipalities) {
+          if (_roadIndexOf(m) == spotIdx) return m;
+        }
+      }
+      for (final m in onRoute) {
+        if (municipalityAliases(m).any(
           (a) =>
               a.isNotEmpty && (loc == a || loc.contains(a) || a.contains(loc)),
-        );
-        if (!onCorridor) continue;
-        for (final m in onRoute) {
-          if (municipalityAliases(m).any(
-            (a) => loc == a || loc.contains(a) || a.contains(loc),
-          )) {
-            muni = m;
-            break;
-          }
+        )) {
+          return m;
         }
       }
-      if (muni == null) continue;
-
-      double distKm = 0;
-      final p = _spotRoutePoint(spot);
-      if (points.isNotEmpty && p != null) {
-        distKm = _minDistanceToPolylineKm(p, points);
-        if (distKm > 22) continue;
+      for (final m in municipalities) {
+        if (municipalityAliases(m).any(
+          (a) =>
+              a.isNotEmpty && (loc == a || loc.contains(a) || a.contains(loc)),
+        )) {
+          return m;
+        }
       }
+      return null;
+    }
 
+    void addSuggestion(TouristSpot spot, double distKm, Municipality? muni) {
+      if (!seen.add(spot.name)) return;
       out.add(
         RouteSpotSuggestion(
           spot: spot,
@@ -1391,14 +2033,45 @@ class TripWizardController extends ChangeNotifier {
       );
     }
 
+    // 1) Road polyline: any catalog spot within [maxDistanceFromRouteKm]
+    //    (province-wide — not limited to start/end municipality).
+    if (points.isNotEmpty) {
+      for (final spot in allSpots) {
+        final p = _spotRoutePoint(spot);
+        if (p == null) continue;
+        final distKm = _minDistanceToPolylineKm(p, points);
+        if (distKm > maxKm) continue;
+        addSuggestion(spot, distKm, muniFor(spot));
+      }
+    }
+
+    // 2) Corridor municipalities (covers spots missing coords, or when
+    //    Directions polyline is unavailable).
+    for (final spot in allSpots) {
+      if (seen.contains(spot.name)) continue;
+      final loc = normalizeMunicipalityName(spot.location);
+      if (loc.isEmpty) continue;
+      final onCorridor = aliases.any(
+        (a) => a.isNotEmpty && (loc == a || loc.contains(a) || a.contains(loc)),
+      );
+      if (!onCorridor) continue;
+      final muni = muniFor(spot);
+      if (muni == null) continue;
+      var distKm = 0.0;
+      final p = _spotRoutePoint(spot);
+      if (points.isNotEmpty && p != null) {
+        distKm = _minDistanceToPolylineKm(p, points);
+        if (distKm > maxKm) continue;
+      }
+      addSuggestion(spot, distKm, muni);
+    }
+
     out.sort((a, b) {
       final visits = b.spot.visitors.compareTo(a.spot.visitors);
       if (visits != 0) return visits;
       final interestA = _interestScore(a.spot);
       final interestB = _interestScore(b.spot);
       if (interestA != interestB) return interestB.compareTo(interestA);
-      final d = a.distanceFromRouteKm.compareTo(b.distanceFromRouteKm);
-      if (d != 0) return d;
       return b.spot.rating.compareTo(a.spot.rating);
     });
     return out;
@@ -1471,11 +2144,19 @@ class TripWizardController extends ChangeNotifier {
       ..sort((a, b) => a.name.compareTo(b.name));
   }
 
-  TouristRouteEstimate get routeEstimate => buildRouteEstimate(
-        orderedStops: selectedSpots,
-        mode: transportMode,
-        tourists: travelers,
-      );
+  TouristRouteEstimate get routeEstimate {
+    final days = spotsByDay;
+    final legs = <TouristLegEstimate>[
+      for (var i = 0; i < days.length; i++) ...dayRouteEstimate(i).legs,
+    ];
+    return TouristRouteEstimate(
+      legs: legs,
+      mode: transportMode,
+      tourists: travelers,
+      loading: loadingRoadTravel,
+      routeError: roadTravelError,
+    );
+  }
 
   int get entranceFeesTotal {
     final per = selectedSpots.fold<int>(
@@ -1565,30 +2246,26 @@ class TripWizardController extends ChangeNotifier {
   }
 
   int dayTotalMinutes(int dayIndex) {
-    final spots = spotsByDay[dayIndex];
-    var total = 0;
-    for (final s in spots) {
-      total += estimatedStayMinutes(s);
-    }
-    if (spots.length >= 2) {
-      total += buildRouteEstimate(
-        orderedStops: spots,
-        mode: transportMode,
-        tourists: travelers,
-      ).totalTravelMinutes;
-    }
-    return total;
+    return estimatePackedDayMinutes(
+      spots: spotsByDay[dayIndex],
+      transportMode: transportMode,
+      travelers: travelers,
+    );
   }
 
   TouristRouteEstimate dayRouteEstimate(int dayIndex) {
+    final cached = _roadEstimatesByDay[dayIndex];
+    if (cached != null) return cached;
     final spots = spotsByDay[dayIndex];
     if (spots.isEmpty) {
-      return buildRouteEstimate(
-        orderedStops: const [],
+      return TouristRouteEstimate(
+        legs: const [],
         mode: transportMode,
         tourists: travelers,
+        loading: loadingRoadTravel,
       );
     }
+    // Sync view from road cache (pending legs until refresh finishes).
     return buildRouteEstimate(
       orderedStops: spots,
       mode: transportMode,
@@ -1652,33 +2329,25 @@ class TripWizardController extends ChangeNotifier {
     return n;
   }
 
-  /// Suggested visit start times for a day (minutes from midnight).
-  /// Uses overrides when set; otherwise chains stay + travel from day start.
-  List<int> suggestedStartMinutesForDay(int dayIndex) {
+  /// Full day timeline (travel / visit / meal) for UI.
+  List<DayTimelineBlock> dayTimeline(int dayIndex) {
     final spots = spotsByDay[dayIndex];
-    final out = <int>[];
-    var cursor = dayStartMinutesFor(dayIndex);
-    for (var i = 0; i < spots.length; i++) {
-      final override = spotStartOverride(dayIndex, spots[i]);
-      final start = override ?? cursor;
-      out.add(start);
-      final stay = estimatedStayMinutes(spots[i]);
-      var next = start + stay;
-      if (i < spots.length - 1) {
-        final leg = buildRouteEstimate(
-          orderedStops: [spots[i], spots[i + 1]],
-          mode: transportMode,
-          tourists: travelers,
-        );
-        if (leg.legs.isNotEmpty) {
-          next += leg.legs.first.travelMinutes;
-        }
-        // Soft 15-min buffer between stops when no override on next.
-        next += 15;
-      }
-      cursor = next;
-    }
-    return out;
+    final overrides = <int?>[
+      for (final s in spots) spotStartOverride(dayIndex, s),
+    ];
+    return buildDayTimeline(
+      spots: spots,
+      transportMode: transportMode,
+      dayStartMinutes: dayStartMinutesFor(dayIndex),
+      startOverrides: overrides,
+      travelers: travelers,
+    );
+  }
+
+  /// Suggested visit start times for a day (minutes from midnight).
+  /// Uses overrides when set; otherwise chains stay + travel + breaks.
+  List<int> suggestedStartMinutesForDay(int dayIndex) {
+    return visitStartMinutesFromTimeline(dayTimeline(dayIndex));
   }
 
   static double _minDistanceToPolylineKm(LatLng p, List<LatLng> line) {

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show ValueNotifier, debugPrint, kDebugM
 import '../algorithms/content_based_filtering.dart';
 import '../data.dart';
 import '../trip_preferences_store.dart';
+import 'most_visited_tourist_spots_service.dart';
 import 'spot_interaction_history.dart';
 import 'travel_history_profile.dart';
 
@@ -104,6 +105,13 @@ class HomeRecommendationService {
       ...interestWeights,
     };
 
+    final visitService = MostVisitedTouristSpotsService.instance;
+    final qrVisitCounts = <TouristSpot, int>{
+      for (final s in catalog) s: visitService.visitCountForSpot(s),
+    };
+    final maxQrVisits =
+        qrVisitCounts.values.fold<int>(0, (a, b) => a > b ? a : b);
+
     final key = [
       catalog
           .map(
@@ -125,6 +133,8 @@ class HomeRecommendationService {
       routeCtx.along.join(','),
       lastBudget,
       lastTransport,
+      visitService.revision.value,
+      maxQrVisits,
     ].join('|');
     if (key == _cacheKey &&
         _featured.isNotEmpty &&
@@ -185,7 +195,11 @@ class HomeRecommendationService {
           ratingCount: _effectiveRatingCount(spot),
           maxRatingCount: maxRatingCount,
         );
-        final popularity = _normalizeCount(spot.visitors, maxVisitors);
+        final qrPop = _normalizeCount(qrVisitCounts[spot] ?? 0, maxQrVisits);
+        final catalogPop = _normalizeCount(spot.visitors, maxVisitors);
+        final popularity = maxQrVisits > 0
+            ? (qrPop * 0.75 + catalogPop * 0.25)
+            : catalogPop;
         final recent = _recentEngagement(spot.updatedAtMs, now);
         final quality = _qualityScore(spot);
         final featuredScore = popularity * 0.40 +
@@ -218,7 +232,12 @@ class HomeRecommendationService {
         ratingCount: _effectiveRatingCount(spot),
         maxRatingCount: maxRatingCount,
       );
-      final popularity = _normalizeCount(spot.visitors, maxVisitors);
+      final qrPop = _normalizeCount(qrVisitCounts[spot] ?? 0, maxQrVisits);
+      final catalogPop = _normalizeCount(spot.visitors, maxVisitors);
+      // Prefer live QR visit stats; fall back to catalog visitors.
+      final popularity = maxQrVisits > 0
+          ? (qrPop * 0.80 + catalogPop * 0.20)
+          : catalogPop;
       final preference = _preferenceMatch(
         spot: spot,
         interests: interests,
@@ -237,11 +256,12 @@ class HomeRecommendationService {
         profile: profile,
         route: routeCtx,
       );
-      final recScore = preference * 0.35 +
-          userHistory * 0.25 +
-          routeMatch * 0.20 +
-          popularity * 0.10 +
-          ratingScore * 0.10;
+      // Province-wide: preferences + visit stats outweigh local route bias.
+      final recScore = preference * 0.30 +
+          popularity * 0.22 +
+          ratingScore * 0.15 +
+          userHistory * 0.18 +
+          routeMatch * 0.15;
 
       // Soft penalty for Featured duplicates (prefer unique Recommended).
       final keyName = normalizeTourismNameKey(spot.name);
@@ -263,27 +283,13 @@ class HomeRecommendationService {
     }
     recommendedScored.sort((a, b) => b.score.compareTo(a.score));
 
-    // Prefer unique names vs Featured when enough alternatives exist.
-    final out = <ScoredHomeSpot>[];
-    final seen = <String>{};
-    for (final row in recommendedScored) {
-      final k = normalizeTourismNameKey(row.spot.name);
-      if (featuredKeys.contains(k) &&
-          recommendedScored.length > recommendedLimit + featuredKeys.length) {
-        continue;
-      }
-      if (!seen.add(k)) continue;
-      out.add(row);
-      if (out.length >= recommendedLimit) break;
-    }
-    if (out.length < recommendedLimit) {
-      for (final row in recommendedScored) {
-        final k = normalizeTourismNameKey(row.spot.name);
-        if (!seen.add(k)) continue;
-        out.add(row);
-        if (out.length >= recommendedLimit) break;
-      }
-    }
+    // Prefer unique names vs Featured when enough alternatives exist, then
+    // diversify municipalities so recommendations are not Oroquieta-only.
+    final out = _diversifyByMunicipality(
+      candidates: recommendedScored,
+      limit: recommendedLimit,
+      featuredKeys: featuredKeys,
+    );
     if (generation != touristSpotCatalogGeneration) {
       if (kDebugMode) {
         debugPrint(
@@ -518,6 +524,55 @@ class HomeRecommendationService {
       if (loc.contains(t) || t.contains(loc)) return 1.0;
       if (spot.name.toLowerCase().contains(t)) return 0.85;
     }
-    return 0.2;
+    // Soft floor: still recommend province-wide spots outside the last route /
+    // home municipality (Misamis Occidental–wide Suggested list).
+    return 0.55;
+  }
+
+  /// Build a province-diverse top-N list (cap repeats per municipality).
+  static List<ScoredHomeSpot> _diversifyByMunicipality({
+    required List<ScoredHomeSpot> candidates,
+    required int limit,
+    required Set<String> featuredKeys,
+    int maxPerMunicipality = 2,
+  }) {
+    final out = <ScoredHomeSpot>[];
+    final seen = <String>{};
+    final perMuni = <String, int>{};
+
+    bool tryAdd(ScoredHomeSpot row, {required bool enforceMuniCap}) {
+      final k = normalizeTourismNameKey(row.spot.name);
+      if (!seen.add(k)) return false;
+      final muni = row.spot.location.trim().toLowerCase();
+      if (enforceMuniCap && muni.isNotEmpty) {
+        final n = perMuni[muni] ?? 0;
+        if (n >= maxPerMunicipality) {
+          seen.remove(k);
+          return false;
+        }
+        perMuni[muni] = n + 1;
+      }
+      out.add(row);
+      return true;
+    }
+
+    // Pass 1: skip Featured duplicates when alternatives exist; diversify LGUs.
+    final skipFeatured =
+        candidates.length > limit + featuredKeys.length;
+    for (final row in candidates) {
+      if (out.length >= limit) break;
+      final k = normalizeTourismNameKey(row.spot.name);
+      if (skipFeatured && featuredKeys.contains(k)) continue;
+      tryAdd(row, enforceMuniCap: true);
+    }
+
+    // Pass 2: fill remaining slots without municipality cap.
+    if (out.length < limit) {
+      for (final row in candidates) {
+        if (out.length >= limit) break;
+        tryAdd(row, enforceMuniCap: false);
+      }
+    }
+    return out;
   }
 }

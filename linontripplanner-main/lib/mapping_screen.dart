@@ -5,10 +5,12 @@ import 'package:latlong2/latlong.dart' as ll;
 import 'data.dart';
 import 'municipality_coordinates.dart' show misamisOccidentalCenter;
 import 'services/bus_location_store.dart';
+import 'services/live_location_tracker.dart';
 import 'services/tourism_session.dart';
 import 'spot_detail_screen.dart';
 import 'widgets/bus_terminal_map_markers.dart';
 import 'widgets/google_map_pin_icons.dart';
+import 'widgets/live_location_map_overlay.dart';
 import 'widgets/osm_map_glyph.dart';
 import 'widgets/osm_map_tiles.dart';
 
@@ -21,8 +23,11 @@ class MappingScreen extends StatefulWidget {
 
 class _MappingScreenState extends State<MappingScreen> {
   final MapController _controller = MapController();
+  final LiveLocationTracker _live = LiveLocationTracker.instance;
   List<Marker> _markers = const [];
   bool _loadingMarkers = true;
+  bool _followUser = true;
+  bool _didCenterOnUser = false;
 
   static final ll.LatLng _center = ll.LatLng(
     misamisOccidentalCenter.latitude,
@@ -35,6 +40,8 @@ class _MappingScreenState extends State<MappingScreen> {
     tourismCatalogRevision.addListener(_onCatalogRevision);
     BusLocationStore.instance.revision.addListener(_onCatalogRevision);
     BusLocationStore.instance.ensureListening();
+    _live.retain();
+    _live.addListener(_onLiveChanged);
     _loadMarkers();
   }
 
@@ -42,11 +49,44 @@ class _MappingScreenState extends State<MappingScreen> {
   void dispose() {
     tourismCatalogRevision.removeListener(_onCatalogRevision);
     BusLocationStore.instance.revision.removeListener(_onCatalogRevision);
+    _live.removeListener(_onLiveChanged);
+    _live.release();
     super.dispose();
   }
 
   void _onCatalogRevision() {
     if (mounted) _loadMarkers();
+  }
+
+  void _onLiveChanged() {
+    if (!mounted) return;
+    final lat = _live.latitude;
+    final lng = _live.longitude;
+    if (lat != null && lng != null) {
+      try {
+        // Follow only after My Location; first reliable fix centers once.
+        if (_followUser && (_live.hasReliableFix || !_live.isProvisional)) {
+          final zoom = _controller.camera.zoom;
+          _controller.move(ll.LatLng(lat, lng), zoom < 14 ? 15.5 : zoom);
+          _didCenterOnUser = true;
+        } else if (!_didCenterOnUser && _live.hasReliableFix) {
+          _controller.move(ll.LatLng(lat, lng), 15.5);
+          _didCenterOnUser = true;
+        }
+      } catch (_) {
+        // Map controller not ready.
+      }
+    }
+    setState(() {});
+  }
+
+  void _goToMyLocation() {
+    setState(() => _followUser = true);
+    _live.retry();
+    final lat = _live.latitude;
+    final lng = _live.longitude;
+    if (lat == null || lng == null) return;
+    _controller.move(ll.LatLng(lat, lng), 16);
   }
 
   Future<void> _loadMarkers() async {
@@ -100,6 +140,12 @@ class _MappingScreenState extends State<MappingScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final liveMarker = liveLocationMarkerFromTracker(_live);
+    final allMarkers = <Marker>[
+      ..._markers,
+      ?liveMarker,
+    ];
+
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
@@ -124,10 +170,21 @@ class _MappingScreenState extends State<MappingScreen> {
               minZoom: 8.5,
               maxZoom: 18,
               backgroundColor: const Color(0xFFE8EEF2),
+              onMapEvent: (event) {
+                if (!_followUser) return;
+                if (event is MapEventMove &&
+                    (event.source == MapEventSource.onDrag ||
+                        event.source == MapEventSource.onMultiFinger ||
+                        event.source == MapEventSource.dragStart ||
+                        event.source ==
+                            MapEventSource.multiFingerGestureStart)) {
+                  setState(() => _followUser = false);
+                }
+              },
             ),
             children: [
               osmBasemapTileLayer(),
-              MarkerLayer(markers: _markers),
+              MarkerLayer(markers: allMarkers),
               osmMapAttribution(),
             ],
           ),
@@ -135,6 +192,11 @@ class _MappingScreenState extends State<MappingScreen> {
             top: 12,
             right: 12,
             child: buildBusTerminalMapLegend(),
+          ),
+          LiveLocationControls(
+            tracker: _live,
+            followUser: _followUser,
+            onMyLocationPressed: _goToMyLocation,
           ),
           if (_loadingMarkers)
             const Center(

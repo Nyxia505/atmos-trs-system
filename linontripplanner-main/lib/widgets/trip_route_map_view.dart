@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart' show LatLng;
 
@@ -9,6 +11,7 @@ import '../municipal_road_distances.dart'
         roadTableIndexFor;
 import '../municipality_coordinates.dart' show getMunicipalityCoordinates;
 import '../road_route_service.dart';
+import '../services/live_location_tracker.dart';
 import '../tourist_plan/tourist_travel_estimates.dart' show formatHoursMinutes;
 import 'trip_route_osm_map_view.dart';
 
@@ -59,11 +62,22 @@ class TripRouteMapView extends StatefulWidget {
   final bool showBusStops;
   final bool showBusTerminals;
 
+  /// Names already on the itinerary (orange markers); others are discoverable.
+  final Set<String> itinerarySpotNames;
+
+  /// Spot name → distance from road polyline (km).
+  final Map<String, double> distanceFromRouteKm;
+
+  final void Function(TouristSpot spot)? onAddSpot;
+
   /// Lift loading / error overlays above a parent bottom sheet (logical px).
   final double overlayBottomInset;
 
   /// Notifies parents when the road polyline fetch starts / succeeds / fails.
   final ValueChanged<TripRouteDirectionsStatus>? onDirectionsStatus;
+
+  /// Live GPS marker + My Location (off for compact embeds).
+  final bool enableLiveLocation;
 
   const TripRouteMapView({
     super.key,
@@ -85,8 +99,12 @@ class TripRouteMapView extends StatefulWidget {
     this.showTouristSpots = true,
     this.showBusStops = true,
     this.showBusTerminals = true,
+    this.itinerarySpotNames = const {},
+    this.distanceFromRouteKm = const {},
+    this.onAddSpot,
     this.overlayBottomInset = 0,
     this.onDirectionsStatus,
+    this.enableLiveLocation = true,
   });
 
   @override
@@ -104,6 +122,13 @@ class TripRouteMapViewState extends State<TripRouteMapView> {
   double? _routeKm;
   int? _routeMinutes;
   int _fetchGeneration = 0;
+
+  /// When true, route starts from the live GPS fix and may re-route if off path.
+  bool _navigateFromLive = false;
+  /// User tapped Navigate before a reliable GPS fix arrived.
+  bool _pendingNavigateFromLive = false;
+  LatLng? _liveOrigin;
+  DateTime? _lastLiveRecalcAt;
 
   @override
   void initState() {
@@ -160,7 +185,7 @@ class TripRouteMapViewState extends State<TripRouteMapView> {
   Future<void> _fetchDirections() async {
     final generation = ++_fetchGeneration;
     final direction = widget.direction;
-    final stops = _routeStops;
+    final stops = _directionsStops;
     if (widget.visitStops == null && direction != null) {
       final towns = municipalitiesOnRoadBetween(
         widget.start,
@@ -225,11 +250,98 @@ class TripRouteMapViewState extends State<TripRouteMapView> {
           (result.polyline != null && result.polyline!.length < 2);
     });
     _emitDirectionsStatus();
-    if (result.polyline != null && result.polyline!.length >= 2) {
+    if (result.polyline != null &&
+        result.polyline!.length >= 2 &&
+        !_navigateFromLive) {
       Future.delayed(const Duration(milliseconds: 200), () {
         if (mounted) fitRouteBounds();
       });
     }
+  }
+
+  List<RoadStop> get _directionsStops {
+    var base = widget.visitStops != null && widget.visitStops!.length >= 2
+        ? _orderedStops(widget.visitStops!)
+        : _routeStops;
+    // Always include explicit start/end pins so the blue line reaches them
+    // (e.g. El Triunfo as End Point) even if a stop was filtered earlier.
+    final pinStops = <RoadStop>[];
+    final startPin = widget.startPinPoint;
+    final endPin = widget.endPinPoint;
+    if (startPin != null) {
+      pinStops.add((place: widget.start.name, point: startPin));
+    }
+    pinStops.addAll(base);
+    if (endPin != null) {
+      pinStops.add((place: widget.end.name, point: endPin));
+    }
+    base = _orderedStops(pinStops);
+
+    final origin = _liveOrigin;
+    if (!_navigateFromLive || origin == null) return base;
+    final live = (place: 'My location', point: origin);
+    if (base.isEmpty) return [live];
+    if (_samePosition(base.first.point, origin)) return base;
+    return [live, ...base];
+  }
+
+  void _onLiveLocationChanged(LatLng point) {
+    // Marker stream already filters to reliable GPS; keep origin for Navigate.
+    _liveOrigin = point;
+    if (_pendingNavigateFromLive && !_navigateFromLive) {
+      _pendingNavigateFromLive = false;
+      setState(() => _navigateFromLive = true);
+      _fetchDirections();
+      return;
+    }
+    if (!_navigateFromLive || widget.compact) return;
+    final line = _roadRoutePoints;
+    if (line == null || line.length < 2) {
+      _fetchDirections();
+      return;
+    }
+    final meters = LiveLocationTracker.metersToPolyline(
+      point.latitude,
+      point.longitude,
+      [for (final p in line) (lat: p.latitude, lng: p.longitude)],
+    );
+    // Live puck tracks every fix; only re-route when far off the drawn road.
+    if (meters <= 180) return;
+    final now = DateTime.now();
+    final last = _lastLiveRecalcAt;
+    if (last != null && now.difference(last) < const Duration(seconds: 12)) {
+      return;
+    }
+    _lastLiveRecalcAt = now;
+    _fetchDirections();
+  }
+
+  void _toggleNavigateFromLive() {
+    final tracker = LiveLocationTracker.instance;
+    if (_navigateFromLive) {
+      _pendingNavigateFromLive = false;
+      setState(() => _navigateFromLive = false);
+      _fetchDirections();
+      return;
+    }
+    if (!tracker.hasReliableFix) {
+      // Do not start Navigate from last-known / municipality — wait for GPS.
+      _pendingNavigateFromLive = true;
+      unawaited(tracker.retry());
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Waiting for a reliable GPS fix before navigating from your location.',
+          ),
+          duration: Duration(seconds: 3),
+        ),
+      );
+      return;
+    }
+    _pendingNavigateFromLive = false;
+    _liveOrigin = LatLng(tracker.latitude!, tracker.longitude!);
+    setState(() => _navigateFromLive = true);
+    _fetchDirections();
   }
 
   LatLng? get _startPosition => getMunicipalityCoordinates(widget.start);
@@ -246,27 +358,43 @@ class TripRouteMapViewState extends State<TripRouteMapView> {
     return points;
   }
 
-  /// Start → spots → end, each tagged with its municipality so the routing
-  /// request passes through every town between consecutive stops.
-  ///
-  /// When a coastal or highland route is selected, stops come only from that
-  /// path: town centers (road network), then tourist spots on the path.
-  /// Bus stops/terminals are map markers only — never polyline waypoints.
+  /// Polyline: itinerary spots connected on the main coastal/highland highway.
+  /// Town centers are only inserted *between* the first and last spot so the
+  /// line follows the road — never extended into empty corridor branches.
+  /// Bus stops/terminals stay markers only.
   List<RoadStop> get _routeStops {
-    final visit = widget.visitStops;
-    if (visit != null) return _orderedStops(visit);
+    final spotStops = _itinerarySpotStops;
+    if (spotStops.length < 2) return const [];
+
     final direction = widget.direction;
-    if (direction != null) return _stopsOnSelectedRoute(direction);
-    return _orderedStops(_allStops);
+    if (direction != null) {
+      final onHighway = _highwayAnchoredStops(direction);
+      if (onHighway.length >= 2) return onHighway;
+    }
+    // Spot→spot still uses road Directions (main roads), not a straight line.
+    return _orderedStops(spotStops);
   }
 
-  List<RoadStop> _stopsOnSelectedRoute(RoadRouteDirection direction) {
+  List<RoadStop> get _itinerarySpotStops {
+    final raw = <RoadStop>[];
+    for (final s in widget.spots) {
+      if (s.latitude == null || s.longitude == null) continue;
+      raw.add((place: s.location, point: LatLng(s.latitude!, s.longitude!)));
+    }
+    return raw;
+  }
+
+  /// Spots + highway town anchors only inside the span that contains spots.
+  List<RoadStop> _highwayAnchoredStops(RoadRouteDirection direction) {
     final towns = municipalitiesOnRoadBetween(
       widget.start,
       widget.end,
       direction: direction,
     );
-    if (towns == null || towns.length < 2) return const [];
+    if (towns == null || towns.length < 2) {
+      return _orderedStops(_itinerarySpotStops);
+    }
+
     final onPath = <int>{
       for (final m in towns)
         if (roadTableIndexFor(m.name) != null) roadTableIndexFor(m.name)!,
@@ -278,32 +406,40 @@ class TripRouteMapViewState extends State<TripRouteMapView> {
       if (s.latitude == null || s.longitude == null) continue;
       (spotsByTown[idx] ??= []).add(LatLng(s.latitude!, s.longitude!));
     }
+
+    int? firstTownPos;
+    int? lastTownPos;
+    for (var i = 0; i < towns.length; i++) {
+      final idx = roadTableIndexFor(towns[i].name);
+      if (idx == null) continue;
+      if (spotsByTown[idx]?.isNotEmpty ?? false) {
+        firstTownPos ??= i;
+        lastTownPos = i;
+      }
+    }
+    if (firstTownPos == null || lastTownPos == null) {
+      return _orderedStops(_itinerarySpotStops);
+    }
+
     final raw = <RoadStop>[];
-    for (final town in towns) {
+    for (var i = firstTownPos; i <= lastTownPos; i++) {
+      final town = towns[i];
       final idx = roadTableIndexFor(town.name);
-      final center = getMunicipalityCoordinates(town);
-      if (center != null) raw.add((place: town.name, point: center));
-      if (idx != null) {
-        for (final point in spotsByTown[idx] ?? const <LatLng>[]) {
+      final spotPts = idx == null ? null : spotsByTown[idx];
+      if (spotPts != null && spotPts.isNotEmpty) {
+        for (final point in spotPts) {
           raw.add((place: town.name, point: point));
+        }
+      } else {
+        // Keep the line on the main highway between spots.
+        final center = getMunicipalityCoordinates(town);
+        if (center != null) {
+          raw.add((place: town.name, point: center));
         }
       }
     }
-    return _orderedStops(raw);
-  }
-
-  List<RoadStop> get _allStops {
-    final raw = <RoadStop>[];
-    final start = _startPosition;
-    final end = _endPosition;
-    if (start != null) raw.add((place: widget.start.name, point: start));
-    for (final s in widget.spots) {
-      if (s.latitude != null && s.longitude != null) {
-        raw.add((place: s.location, point: LatLng(s.latitude!, s.longitude!)));
-      }
-    }
-    if (end != null) raw.add((place: widget.end.name, point: end));
-    return raw;
+    if (raw.length >= 2) return _orderedStops(raw);
+    return _orderedStops(_itinerarySpotStops);
   }
 
   List<RoadStop> _orderedStops(List<RoadStop> raw) {
@@ -317,15 +453,9 @@ class TripRouteMapViewState extends State<TripRouteMapView> {
   }
 
   List<LatLng> get _fullRoutePoints {
-    final start = _startPosition;
-    final end = _endPosition;
+    // Bounds / fallback only for itinerary spots — never start→end with no spots.
     final spots = _spotPoints;
-    if (start != null && end != null) {
-      if (spots.isEmpty) return [start, end];
-      return [start, ...spots, end];
-    }
-    if (start != null && spots.isNotEmpty) return [start, ...spots];
-    if (end != null && spots.isNotEmpty) return [...spots, end];
+    if (spots.length >= 2) return spots;
     return spots;
   }
 
@@ -365,6 +495,11 @@ class TripRouteMapViewState extends State<TripRouteMapView> {
       showTouristSpots: widget.showTouristSpots,
       showBusStops: widget.showBusStops,
       showBusTerminals: widget.showBusTerminals,
+      itinerarySpotNames: widget.itinerarySpotNames,
+      distanceFromRouteKm: widget.distanceFromRouteKm,
+      onAddSpot: widget.onAddSpot,
+      enableLiveLocation: widget.enableLiveLocation && !widget.compact,
+      onLiveLocationChanged: _onLiveLocationChanged,
     );
     return widget.compact ? IgnorePointer(child: map) : map;
   }
@@ -424,10 +559,56 @@ class TripRouteMapViewState extends State<TripRouteMapView> {
                 ),
                 child: Text(
                   '${_routeKm!.toStringAsFixed(1)} km by road'
-                  '${_routeMinutes != null ? ' - ~${formatHoursMinutes(_routeMinutes!)} driving' : ''}',
+                  '${_routeMinutes != null ? ' - ~${formatHoursMinutes(_routeMinutes!)} driving' : ''}'
+                  '${_navigateFromLive ? ' · from your location' : ''}',
                   style: const TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        if (!widget.compact &&
+            widget.enableLiveLocation &&
+            !_loadingDirections)
+          Positioned(
+            left: 12,
+            bottom: 16 + widget.overlayBottomInset,
+            child: Material(
+              elevation: 3,
+              borderRadius: BorderRadius.circular(24),
+              color: _navigateFromLive
+                  ? const Color(0xFF1565C0)
+                  : Colors.white,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(24),
+                onTap: _toggleNavigateFromLive,
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.navigation,
+                        size: 18,
+                        color: _navigateFromLive
+                            ? Colors.white
+                            : const Color(0xFF1565C0),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        _navigateFromLive ? 'Stop navigation' : 'Navigate',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                          color: _navigateFromLive
+                              ? Colors.white
+                              : const Color(0xFF1565C0),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
