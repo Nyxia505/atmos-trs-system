@@ -9,6 +9,7 @@ import 'package:atmos_trs_system/services/lgu_checkin_report_query.dart';
 import 'package:atmos_trs_system/utils/ae_register_report_query.dart';
 import 'package:atmos_trs_system/utils/dae3_aggregates.dart';
 import 'package:atmos_trs_system/utils/dot_report_export_service.dart';
+import 'package:atmos_trs_system/utils/dot_report_letterhead.dart';
 import 'package:atmos_trs_system/utils/dot_var2_visitor_record_report.dart';
 import 'package:atmos_trs_system/utils/municipality_helper.dart';
 
@@ -290,6 +291,7 @@ class Dae3AutoReportService {
         scopeSlug: scopeSlug.isEmpty ? mid : scopeSlug,
         parseTimestamp: parseTimestamp,
         aeRegister: register,
+        letterhead: DotReportLetterhead.lgu(municipalityName: scopeLabel),
       );
 
       final rows = aggregateDae3PreferringRegister(

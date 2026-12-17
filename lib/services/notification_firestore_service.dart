@@ -7,6 +7,10 @@ import 'package:atmos_trs_system/services/welcome_notification_service.dart';
 
 const String _notificationsCollection = 'notifications';
 const String _announcementsCollection = 'announcements';
+const String _eventsCollection = 'events';
+
+/// In-app id for a Trip Planner `events` document. Announcement ids stay bare.
+String touristEventNotificationId(String eventId) => 'event_$eventId';
 
 /// Firestore-based notifications: user-specific notifications and general announcements.
 class NotificationFirestoreService {
@@ -211,32 +215,58 @@ class NotificationFirestoreService {
     }
   }
 
-  /// Fetches published announcements, newest first.
+  /// Posted announcements and admin events, newest first.
+  ///
+  /// Admin event posts live in `events`. LGU posts live in `announcements` and
+  /// stay notifiable after the event day, so the tourist list is not limited
+  /// to rows whose schedule window is open right now.
   static Future<List<NotificationItem>> getAnnouncements() async {
     if (!_isFirebaseInitialized) return [];
+    try {
+      final announcements = await _loadNotifiable(
+        _announcementsCollection,
+        eventDoc: false,
+      );
+      final events = await _loadNotifiable(
+        _eventsCollection,
+        eventDoc: true,
+      );
+      final list = [...announcements, ...events];
+      list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      if (list.length > 40) return list.sublist(0, 40);
+      return list;
+    } catch (e) {
+      debugPrint('NotificationFirestoreService.getAnnouncements: $e');
+      return [];
+    }
+  }
+
+  static Future<List<NotificationItem>> _loadNotifiable(
+    String collection, {
+    required bool eventDoc,
+  }) async {
     try {
       QuerySnapshot<Map<String, dynamic>> snapshot;
       try {
         snapshot = await _firestore
-            .collection(_announcementsCollection)
-            .where('published', isEqualTo: true)
+            .collection(collection)
             .orderBy('createdAt', descending: true)
-            .limit(30)
+            .limit(40)
             .get();
       } catch (_) {
-        snapshot = await _firestore
-            .collection(_announcementsCollection)
-            .where('published', isEqualTo: true)
-            .limit(30)
-            .get();
+        snapshot = await _firestore.collection(collection).limit(40).get();
       }
-      final list = snapshot.docs
-          .where((d) => LguEventService.isVisibleToTourists(d.data()))
-          .map(_announcementDocToItem)
-          .toList();
-      list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      final list = <NotificationItem>[];
+      for (final doc in snapshot.docs) {
+        final data = doc.data();
+        if (!LguEventService.shouldNotifyTourists(data)) continue;
+        list.add(
+          eventDoc ? _eventDocToItem(doc) : _announcementDocToItem(doc),
+        );
+      }
       return list;
     } catch (e) {
+      debugPrint('NotificationFirestoreService.$collection: $e');
       return [];
     }
   }
@@ -341,22 +371,34 @@ class NotificationFirestoreService {
   }
 
   static NotificationItem _announcementDocToItem(DocumentSnapshot<Map<String, dynamic>> d) {
+    return _postedDocToItem(d, id: d.id);
+  }
+
+  static NotificationItem _eventDocToItem(DocumentSnapshot<Map<String, dynamic>> d) {
+    return _postedDocToItem(d, id: touristEventNotificationId(d.id));
+  }
+
+  static NotificationItem _postedDocToItem(
+    DocumentSnapshot<Map<String, dynamic>> d, {
+    required String id,
+  }) {
     final data = d.data() ?? {};
-    final created = data['createdAt'] ?? data['created_at'];
-    DateTime createdAt = DateTime.now();
-    if (created is Timestamp) {
-      createdAt = created.toDate();
-    } else if (created is DateTime) {
-      createdAt = created;
-    }
-    final message = data['content'] as String? ?? data['message'] as String? ?? '';
-    final municipalityName = data['municipalityName']?.toString().trim();
+    final createdAt = _postedAt(data) ?? DateTime.fromMillisecondsSinceEpoch(0);
+    final message = (data['content'] ??
+            data['description'] ??
+            data['message'] ??
+            data['body'] ??
+            '')
+        .toString();
+    final municipalityName =
+        (data['municipalityName'] ?? data['municipality'])?.toString().trim();
     final resolvedImage = LguEventService.resolveDisplayImage(data);
+    final type = (data['type'] ?? data['eventType'] ?? 'General').toString();
     return NotificationItem(
-      id: d.id,
-      title: data['title'] as String? ?? 'Announcement',
+      id: id,
+      title: (data['title'] ?? data['name'] ?? 'Event').toString(),
       message: message,
-      type: data['type'] as String? ?? 'General',
+      type: type,
       createdAt: createdAt,
       // Per-user read state is applied in [AlertsTabPage] from local prefs.
       isRead: false,
@@ -368,5 +410,16 @@ class NotificationFirestoreService {
               ? municipalityName
               : null,
     );
+  }
+
+  /// When the post was saved. Falls back to the event day so an old row
+  /// without [createdAt] is not treated as brand new.
+  static DateTime? _postedAt(Map<String, dynamic> data) {
+    for (final key in ['createdAt', 'created_at', 'publishedAt', 'startsAt', 'startAt']) {
+      final value = data[key];
+      if (value is Timestamp) return value.toDate();
+      if (value is DateTime) return value;
+    }
+    return null;
   }
 }

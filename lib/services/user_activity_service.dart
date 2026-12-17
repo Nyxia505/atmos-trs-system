@@ -133,7 +133,9 @@ class UserActivityService {
       }
     }
 
-    await migrateString(_keyVisitedSpots);
+    // Visited places come from this account's QR scans only. Copying the
+    // old unscoped list made a new tourist look like they had already
+    // checked in.
     await migrateString(_keyBadges);
     await migrateString(_keyRecentlyViewed);
     await migrateString(_keyNotifications);
@@ -345,7 +347,86 @@ class UserActivityService {
     return byDocId.values.toList();
   }
 
-  /// Rebuilds local visit history from Firestore QR check-ins + local visits.
+  /// A check-in saved locally a moment ago can still be missing from the
+  /// Firestore read that follows it. Older local rows are not visits.
+  static const Duration inFlightVisitWindow = Duration(minutes: 2);
+
+  /// True when [row] is this tourist's own scan, or a Laag check-in that
+  /// listed them in [groupMemberUids].
+  static bool checkInRowBelongsToTourist(
+    Map<String, dynamic> row,
+    String uid, {
+    required bool allowGroup,
+  }) {
+    final owner = CheckInDedupe.userId(row);
+    if (owner.isNotEmpty && owner == uid) return true;
+    if (!allowGroup) return false;
+    final members = row['groupMemberUids'];
+    if (members is! List) return false;
+    return members.any((member) => member?.toString().trim() == uid);
+  }
+
+  /// Visited places for [uid]: their QR check-ins only.
+  ///
+  /// Local rows that are not in Firestore are dropped, except a check-in
+  /// recorded inside [inFlightVisitWindow]. When Firestore could not be
+  /// read, [local] is kept so an offline phone does not wipe real scans.
+  static List<VisitRecord> visitsForTourist({
+    required String uid,
+    required List<Map<String, dynamic>> qrRows,
+    required List<Map<String, dynamic>> checkinRows,
+    required List<VisitRecord> local,
+    required bool firestoreQueried,
+    DateTime? now,
+  }) {
+    if (!firestoreQueried) {
+      return List<VisitRecord>.from(local)
+        ..sort((a, b) => b.visitedAt.compareTo(a.visitedAt));
+    }
+
+    final bySpot = <String, VisitRecord>{};
+    final ownQr = [
+      for (final row in qrRows)
+        if (checkInRowBelongsToTourist(row, uid, allowGroup: true)) row,
+    ];
+    for (final row in CheckInDedupe.oneVisitPerUserSpotDay(ownQr)) {
+      _mergeCheckInRowIntoBySpot(bySpot, row);
+    }
+    for (final row in checkinRows) {
+      if (!checkInRowBelongsToTourist(row, uid, allowGroup: false)) continue;
+      final spotId = CheckInDedupe.spotId(row);
+      if (spotId.isEmpty || bySpot.containsKey(spotId)) continue;
+      _mergeCheckInRowIntoBySpot(bySpot, row);
+    }
+
+    final freshAfter = (now ?? DateTime.now()).subtract(inFlightVisitWindow);
+    for (final visit in local) {
+      if (visit.spotId.isEmpty) continue;
+      final existing = bySpot[visit.spotId];
+      if (existing != null) {
+        if ((existing.spotName.trim().isEmpty ||
+                existing.spotName == existing.spotId) &&
+            visit.spotName.trim().isNotEmpty) {
+          bySpot[visit.spotId] = existing.copyWith(
+            spotName: visit.spotName,
+            category: visit.category.trim().isNotEmpty
+                ? visit.category
+                : existing.category,
+            imageUrl: visit.imageUrl ?? existing.imageUrl,
+          );
+        }
+        continue;
+      }
+      if (visit.visitedAt.isAfter(freshAfter)) {
+        bySpot[visit.spotId] = visit;
+      }
+    }
+
+    return bySpot.values.toList()
+      ..sort((a, b) => b.visitedAt.compareTo(a.visitedAt));
+  }
+
+  /// Rebuilds local visit history from this tourist's Firestore QR check-ins.
   ///
   /// Count = unique non-empty [VisitRecord.spotId] values for this tourist only.
   static Future<List<VisitRecord>> syncVisitedSpotsFromQrCheckins() async {
@@ -359,55 +440,36 @@ class UserActivityService {
 
     final local = await getVisitedSpots();
     try {
-      final bySpot = <String, VisitRecord>{};
       var firestoreQueried = false;
+      var qrRows = const <Map<String, dynamic>>[];
+      var checkinRows = const <Map<String, dynamic>>[];
       final qrFuture =
           _queryUserRows('qr_checkins', uid, includeGroupVisits: true);
       final checkinsFuture = _queryUserRows('checkins', uid);
 
       try {
-        final qrRows = await qrFuture;
+        qrRows = await qrFuture;
         firestoreQueried = true;
-        for (final row in CheckInDedupe.oneVisitPerUserSpotDay(qrRows)) {
-          _mergeCheckInRowIntoBySpot(bySpot, row);
-        }
       } catch (e) {
         debugPrint('[UserActivity] qr_checkins sync skipped: $e');
       }
 
       try {
-        final checkinRows = await checkinsFuture;
+        checkinRows = await checkinsFuture;
         firestoreQueried = true;
-        for (final row in checkinRows) {
-          final spotId = CheckInDedupe.spotId(row);
-          if (spotId.isEmpty || bySpot.containsKey(spotId)) continue;
-          _mergeCheckInRowIntoBySpot(bySpot, row);
-        }
       } catch (e) {
         debugPrint('[UserActivity] checkins sync skipped: $e');
       }
 
-      // Always keep local visits (spot + LGU) so a just-saved check-in is never dropped.
-      for (final v in local) {
-        if (v.spotId.isEmpty) continue;
-        final existing = bySpot[v.spotId];
-        if (existing == null || v.visitedAt.isAfter(existing.visitedAt)) {
-          bySpot[v.spotId] = v;
-        } else if ((existing.spotName.trim().isEmpty ||
-                existing.spotName == existing.spotId) &&
-            v.spotName.trim().isNotEmpty) {
-          bySpot[v.spotId] = existing.copyWith(
-            spotName: v.spotName,
-            category: v.category.trim().isNotEmpty ? v.category : existing.category,
-            imageUrl: v.imageUrl ?? existing.imageUrl,
-          );
-        }
-      }
+      final merged = visitsForTourist(
+        uid: uid,
+        qrRows: qrRows,
+        checkinRows: checkinRows,
+        local: local,
+        firestoreQueried: firestoreQueried,
+      );
 
-      if (!firestoreQueried && bySpot.isEmpty) return local;
-
-      final merged = bySpot.values.toList()
-        ..sort((a, b) => b.visitedAt.compareTo(a.visitedAt));
+      if (!firestoreQueried) return local;
 
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(

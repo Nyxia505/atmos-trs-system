@@ -50,6 +50,11 @@ class TripPlanHostBridge {
   /// establishment can open its dashboard.
   static WidgetBuilder? establishmentReviewPanel;
 
+  /// Registrations still waiting for OPTACA approval. The admin sidebar
+  /// shows this beside Establishments.
+  static final ValueNotifier<int> pendingEstablishmentApprovals =
+      ValueNotifier<int>(0);
+
   /// Governor and OPTACA events: LGU / Governor / OPTACA posts plus the
   /// LGU calendar. Hosted by ATMOS so both dashboards share one screen.
   static WidgetBuilder? eventsPostsPage;

@@ -25,8 +25,6 @@ class _EstablishmentPendingApprovalScreenState
   static const _primary = Color(0xFFF97316);
   static const _darkOrange = Color(0xFFEA580C);
   static const _lightOrange = Color(0xFFFFF7ED);
-  static const _bg = Color(0xFFF8FAFC);
-  static const _border = Color(0xFFE5E7EB);
   static const _dark = Color(0xFF1F2937);
   static const _muted = Color(0xFF64748B);
   static const _maxContent = 980.0;
@@ -232,6 +230,45 @@ class _EstablishmentPendingApprovalScreenState
     }
   }
 
+  /// Outline used on the status cards so Rejected and Under Review read apart.
+  Color get _accentBorder {
+    switch (_status) {
+      case EstablishmentRegistryStatus.rejected:
+        return const Color(0xFFEF4444);
+      case EstablishmentRegistryStatus.needsRevision:
+        return const Color(0xFFEA580C);
+      case EstablishmentRegistryStatus.active:
+        return const Color(0xFF16A34A);
+      default:
+        return const Color(0xFFF97316);
+    }
+  }
+
+  Color get _pageBg {
+    switch (_status) {
+      case EstablishmentRegistryStatus.rejected:
+        return const Color(0xFFFFF5F5);
+      case EstablishmentRegistryStatus.needsRevision:
+        return const Color(0xFFFFF7ED);
+      default:
+        return const Color(0xFFFFF8F3);
+    }
+  }
+
+  Color get _headerWash {
+    switch (_status) {
+      case EstablishmentRegistryStatus.rejected:
+        return const Color(0xFFFEE2E2);
+      case EstablishmentRegistryStatus.needsRevision:
+        return const Color(0xFFFFEDD5);
+      default:
+        return _lightOrange;
+    }
+  }
+
+  bool get _reviewFailed =>
+      _status == EstablishmentRegistryStatus.rejected;
+
   String get _headline {
     switch (_status) {
       case EstablishmentRegistryStatus.rejected:
@@ -292,7 +329,7 @@ class _EstablishmentPendingApprovalScreenState
     final horizontal = isWide ? 28.0 : 18.0;
 
     return Scaffold(
-      backgroundColor: _bg,
+      backgroundColor: _pageBg,
       body: SafeArea(
         child: _loading
             ? const Center(
@@ -379,9 +416,9 @@ class _EstablishmentPendingApprovalScreenState
             children: [
               Container(
                 decoration: BoxDecoration(
-                  color: _lightOrange,
+                  color: _headerWash,
                   shape: BoxShape.circle,
-                  border: Border.all(color: const Color(0xFFFED7AA)),
+                  border: Border.all(color: _accentBorder, width: 1.6),
                 ),
               ),
               Icon(
@@ -400,7 +437,7 @@ class _EstablishmentPendingApprovalScreenState
                   decoration: BoxDecoration(
                     color: Colors.white,
                     shape: BoxShape.circle,
-                    border: Border.all(color: const Color(0xFFFED7AA)),
+                    border: Border.all(color: _accentBorder, width: 1.4),
                     boxShadow: [
                       BoxShadow(
                         color: const Color(0xFF0F172A).withValues(alpha: 0.06),
@@ -473,9 +510,7 @@ class _EstablishmentPendingApprovalScreenState
                     padding: const EdgeInsets.only(bottom: 22),
                     child: Container(
                       height: 2,
-                      color: _stepCompleted(i) || _stepActive(i)
-                          ? _primary.withValues(alpha: 0.55)
-                          : const Color(0xFFE2E8F0),
+                      color: _connectorColor(i),
                     ),
                   ),
                 ),
@@ -484,6 +519,8 @@ class _EstablishmentPendingApprovalScreenState
                 icon: steps[i].icon,
                 completed: _stepCompleted(i),
                 active: _stepActive(i),
+                failed: _reviewFailed && i == 2,
+                accent: _statusColor,
                 compact: false,
               ),
             ],
@@ -507,14 +544,14 @@ class _EstablishmentPendingApprovalScreenState
                       icon: steps[i].icon,
                       completed: _stepCompleted(i),
                       active: _stepActive(i),
+                      failed: _reviewFailed && i == 2,
+                      accent: _statusColor,
                     ),
                     if (i < steps.length - 1)
                       Container(
                         width: 2,
                         height: 18,
-                        color: _stepCompleted(i + 1) || _stepActive(i + 1)
-                            ? _primary.withValues(alpha: 0.5)
-                            : const Color(0xFFE2E8F0),
+                        color: _connectorColor(i + 1),
                       ),
                   ],
                 ),
@@ -529,11 +566,13 @@ class _EstablishmentPendingApprovalScreenState
                         fontWeight: _stepActive(i) || _stepCompleted(i)
                             ? FontWeight.w700
                             : FontWeight.w500,
-                        color: _stepActive(i)
-                            ? _primary
-                            : _stepCompleted(i)
-                                ? _dark
-                                : _muted,
+                        color: _reviewFailed && i == 2
+                            ? _statusColor
+                            : _stepActive(i)
+                                ? _primary
+                                : _stepCompleted(i)
+                                    ? _dark
+                                    : _muted,
                       ),
                     ),
                   ),
@@ -736,9 +775,6 @@ class _EstablishmentPendingApprovalScreenState
         : isRevision
             ? const Color(0xFFFFF7ED)
             : _lightOrange;
-    final border = isRejected
-        ? const Color(0xFFFECACA)
-        : const Color(0xFFFED7AA);
     final support = isRejected
         ? 'Your registration was not approved. Contact OPTACA if you need clarification.'
         : isRevision
@@ -751,7 +787,7 @@ class _EstablishmentPendingApprovalScreenState
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: border),
+        border: Border.all(color: _accentBorder, width: 1.5),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -831,9 +867,7 @@ class _EstablishmentPendingApprovalScreenState
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: isRejected ? const Color(0xFFFECACA) : const Color(0xFFFED7AA),
-        ),
+        border: Border.all(color: _accentBorder, width: 1.5),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -916,16 +950,24 @@ class _EstablishmentPendingApprovalScreenState
     );
   }
 
+  Color _connectorColor(int index) {
+    if (_reviewFailed && index == 2) return _accentBorder;
+    if (_stepCompleted(index) || _stepActive(index)) {
+      return _primary.withValues(alpha: 0.55);
+    }
+    return const Color(0xFFE2E8F0);
+  }
+
   BoxDecoration _cardDecoration() {
     return BoxDecoration(
       color: Colors.white,
       borderRadius: BorderRadius.circular(16),
-      border: Border.all(color: _border),
+      border: Border.all(color: _accentBorder, width: 1.5),
       boxShadow: [
         BoxShadow(
-          color: const Color(0xFF0F172A).withValues(alpha: 0.04),
-          blurRadius: 14,
-          offset: const Offset(0, 4),
+          color: _statusColor.withValues(alpha: 0.08),
+          blurRadius: 16,
+          offset: const Offset(0, 6),
         ),
       ],
     );
@@ -939,6 +981,8 @@ class _ProgressStep extends StatelessWidget {
     required this.completed,
     required this.active,
     required this.compact,
+    this.failed = false,
+    this.accent = const Color(0xFFF97316),
   });
 
   final String label;
@@ -946,6 +990,8 @@ class _ProgressStep extends StatelessWidget {
   final bool completed;
   final bool active;
   final bool compact;
+  final bool failed;
+  final Color accent;
 
   @override
   Widget build(BuildContext context) {
@@ -953,7 +999,13 @@ class _ProgressStep extends StatelessWidget {
       width: compact ? 72 : 110,
       child: Column(
         children: [
-          _ProgressDot(icon: icon, completed: completed, active: active),
+          _ProgressDot(
+            icon: icon,
+            completed: completed,
+            active: active,
+            failed: failed,
+            accent: accent,
+          ),
           const SizedBox(height: 8),
           Text(
             label,
@@ -964,11 +1016,13 @@ class _ProgressStep extends StatelessWidget {
               fontSize: 11.5,
               height: 1.25,
               fontWeight: active || completed ? FontWeight.w700 : FontWeight.w500,
-              color: active
-                  ? const Color(0xFFF97316)
-                  : completed
-                      ? const Color(0xFF1F2937)
-                      : const Color(0xFF64748B),
+              color: failed
+                  ? accent
+                  : active
+                      ? const Color(0xFFF97316)
+                      : completed
+                          ? const Color(0xFF1F2937)
+                          : const Color(0xFF64748B),
             ),
           ),
         ],
@@ -982,27 +1036,39 @@ class _ProgressDot extends StatelessWidget {
     required this.icon,
     required this.completed,
     required this.active,
+    this.failed = false,
+    this.accent = const Color(0xFFF97316),
   });
 
   final IconData icon;
   final bool completed;
   final bool active;
+  final bool failed;
+  final Color accent;
 
   @override
   Widget build(BuildContext context) {
     const primary = Color(0xFFF97316);
-    final bg = completed || active ? primary : const Color(0xFFF1F5F9);
-    final fg = completed || active ? Colors.white : const Color(0xFF94A3B8);
+    final tone = failed ? accent : primary;
+    final bg = failed || completed || active ? tone : const Color(0xFFF1F5F9);
+    final fg =
+        failed || completed || active ? Colors.white : const Color(0xFF94A3B8);
     return Container(
       width: 36,
       height: 36,
       decoration: BoxDecoration(
         color: bg,
         shape: BoxShape.circle,
-        boxShadow: active
+        border: Border.all(
+          color: failed || active
+              ? Colors.white.withValues(alpha: 0.85)
+              : Colors.transparent,
+          width: failed || active ? 2 : 0,
+        ),
+        boxShadow: active || failed
             ? [
                 BoxShadow(
-                  color: primary.withValues(alpha: 0.28),
+                  color: tone.withValues(alpha: 0.28),
                   blurRadius: 10,
                   offset: const Offset(0, 3),
                 ),
@@ -1010,7 +1076,11 @@ class _ProgressDot extends StatelessWidget {
             : null,
       ),
       child: Icon(
-        completed ? Icons.check_rounded : icon,
+        failed
+            ? Icons.close_rounded
+            : completed
+                ? Icons.check_rounded
+                : icon,
         size: 18,
         color: fg,
       ),

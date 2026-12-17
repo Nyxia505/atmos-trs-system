@@ -80,6 +80,7 @@ class _LguEstablishmentRegistryPanelState
         e.ownerName,
         e.barangay,
         e.email,
+        e.facebookPage,
       ].join(' ').toLowerCase();
       return hay.contains(q);
     }).toList();
@@ -831,7 +832,8 @@ class _EstablishmentCardState extends State<_EstablishmentCard> {
                       ],
                       if (e.ownerName.isNotEmpty ||
                           e.email.isNotEmpty ||
-                          e.contactNumber.isNotEmpty) ...[
+                          e.contactNumber.isNotEmpty ||
+                          e.facebookPage.isNotEmpty) ...[
                         const SizedBox(height: 12),
                         const Divider(height: 1, color: _kBorder),
                         const SizedBox(height: 10),
@@ -860,6 +862,16 @@ class _EstablishmentCardState extends State<_EstablishmentCard> {
                             onTap: () => _launch(
                               'tel:${e.contactNumber.replaceAll(RegExp(r'[^0-9+]'), '')}',
                             ),
+                          ),
+                        if (e.facebookPage.isNotEmpty)
+                          _InfoLine(
+                            icon: Icons.facebook,
+                            text: e.facebookPage,
+                            color: widget.textMuted,
+                            textColor: widget.textDark,
+                            onTap: e.facebookPageUri == null
+                                ? null
+                                : () => _launch(e.facebookPageUri.toString()),
                           ),
                       ],
                       if (e.isPending) ...[

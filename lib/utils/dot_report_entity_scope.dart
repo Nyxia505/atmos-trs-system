@@ -37,6 +37,7 @@ class DotReportEntityOption {
     required this.kind,
     this.municipalityId = '',
     this.municipalityName = '',
+    this.barangay = '',
   });
 
   final String id;
@@ -44,6 +45,9 @@ class DotReportEntityOption {
   final DotReportEntityKind kind;
   final String municipalityId;
   final String municipalityName;
+
+  /// Barangay printed on an establishment letterhead. Empty for spots.
+  final String barangay;
 
   String get dropdownLabel {
     final mun = municipalityName.trim().isNotEmpty

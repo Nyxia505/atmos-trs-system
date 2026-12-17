@@ -322,6 +322,41 @@ class LguEventService {
     return 'pending';
   }
 
+  /// Posted events that belong on the tourist notification list.
+  ///
+  /// The live calendar still uses [isVisibleToTourists]. A notification is the
+  /// post itself, so an upcoming or already-ended event day still counts.
+  static bool shouldNotifyTourists(Map<String, dynamic> data, [DateTime? now]) {
+    final status = (data['status'] ?? '').toString().trim().toLowerCase();
+    if (status == 'rejected' || status == 'draft' || status == 'pending') {
+      return false;
+    }
+    final title = (data['title'] ?? data['name'] ?? data['eventTitle'] ?? '')
+        .toString()
+        .trim();
+    if (title.isEmpty) return false;
+    if (_isCatalogNotice(data)) {
+      if (data['published'] == false) return false;
+      final release = _catalogReleaseAt(data);
+      final clock = now ?? DateTime.now();
+      if (release != null && clock.toUtc().isBefore(release.toUtc())) {
+        return false;
+      }
+      return true;
+    }
+    final hasSchedule = data['startsAt'] != null ||
+        data['startAt'] != null ||
+        data['start_at'] != null ||
+        data['endsAt'] != null ||
+        data['date'] != null ||
+        data['scheduleState'] != null;
+    if (!hasSchedule && data['published'] == false) return false;
+    if (!hasSchedule && data['published'] != true && status != 'approved') {
+      return false;
+    }
+    return true;
+  }
+
   /// Live posts tourists / province feeds may show.
   /// A scheduled post stays hidden until its Manila window opens, even if the
   /// backend flag has not flipped yet. Expired posts stay hidden.
@@ -928,25 +963,23 @@ class LguEventService {
       'endsAt': Timestamp.fromDate(window.end),
       'published': liveNow,
     };
-    if (schedulePhase(saved) != 'Expired') {
-      final savedEvent = <String, dynamic>{
-        'title': title.trim(),
-        ...saved,
-      };
-      unawaited(
-        AnnouncementPushService.broadcastToInstalledApps(
-          title: touristNotificationTitle(savedEvent),
-          content: touristNotificationBody(
-            title: title.trim(),
-            place: munName,
-            description: content,
-            schedule: savedEvent,
-          ),
-          type: normalizedType,
-          announcementId: docRef.id,
+    final savedEvent = <String, dynamic>{
+      'title': title.trim(),
+      ...saved,
+    };
+    unawaited(
+      AnnouncementPushService.broadcastToInstalledApps(
+        title: touristNotificationTitle(savedEvent),
+        content: touristNotificationBody(
+          title: title.trim(),
+          place: munName,
+          description: content,
+          schedule: savedEvent,
         ),
-      );
-    }
+        type: normalizedType,
+        announcementId: docRef.id,
+      ),
+    );
 
     return docRef.id;
   }

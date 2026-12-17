@@ -70,6 +70,7 @@ class EstablishmentRegistryEntry {
     required this.status,
     this.email = '',
     this.contactNumber = '',
+    this.facebookPage = '',
     this.barangay = '',
     this.yearEstablished,
     this.businessPermitNo = '',
@@ -94,6 +95,7 @@ class EstablishmentRegistryEntry {
   final String status;
   final String email;
   final String contactNumber;
+  final String facebookPage;
   final String barangay;
   final int? yearEstablished;
   final String businessPermitNo;
@@ -111,6 +113,31 @@ class EstablishmentRegistryEntry {
   final bool categoryPendingReview;
   final String suggestedCategory;
   final String categorySuggestionId;
+
+  /// Link when the value is a Facebook URL or a page name with no spaces.
+  Uri? get facebookPageUri {
+    final raw = facebookPage.trim();
+    if (raw.isEmpty || raw.contains(' ')) return null;
+    final lower = raw.toLowerCase();
+    final looksUrl = raw.contains('://') ||
+        lower.contains('facebook.com') ||
+        lower.contains('fb.com') ||
+        lower.contains('fb.me');
+    if (!looksUrl) {
+      return Uri.https('www.facebook.com', '/$raw');
+    }
+    final withScheme = raw.contains('://') ? raw : 'https://$raw';
+    final uri = Uri.tryParse(withScheme);
+    if (uri == null || uri.host.isEmpty) return null;
+    final host = uri.host.toLowerCase();
+    final ok = host == 'facebook.com' ||
+        host.endsWith('.facebook.com') ||
+        host == 'fb.com' ||
+        host.endsWith('.fb.com') ||
+        host == 'fb.me' ||
+        host.endsWith('.fb.me');
+    return ok ? uri : null;
+  }
 
   bool get isPending => EstablishmentRegistryStatus.isPending(status);
   bool get isActive => EstablishmentRegistryStatus.isActive(status);
@@ -156,6 +183,7 @@ class EstablishmentRegistryEntry {
       status: EstablishmentRegistryStatus.normalize(d['status']?.toString()),
       email: (d['email'] ?? '').toString(),
       contactNumber: (d['contactNumber'] ?? '').toString(),
+      facebookPage: (d['facebookPage'] ?? '').toString(),
       barangay: (d['barangay'] ?? '').toString(),
       yearEstablished: year,
       businessPermitNo: (d['businessPermitNo'] ?? '').toString(),
@@ -304,6 +332,7 @@ class EstablishmentApprovalService {
     required String municipality,
     required String category,
     String contactNumber = '',
+    String facebookPage = '',
     String barangay = '',
     String businessPermitNo = '',
     int? roomCount,
@@ -339,6 +368,7 @@ class EstablishmentApprovalService {
       'barangay': barangay.trim(),
       'location': location,
       'contactNumber': contactNumber.trim(),
+      'facebookPage': facebookPage.trim(),
       'businessPermitNo': businessPermitNo.trim(),
       'updatedAt': FieldValue.serverTimestamp(),
     };
@@ -355,6 +385,7 @@ class EstablishmentApprovalService {
       'municipality': place,
       'barangay': barangay.trim(),
       'contactNumber': contactNumber.trim(),
+      'facebookPage': facebookPage.trim(),
       'businessPermitNo': businessPermitNo.trim(),
       'updatedAt': FieldValue.serverTimestamp(),
     };

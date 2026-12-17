@@ -12,6 +12,7 @@ import 'package:atmos_trs_system/utils/dae3_aggregates.dart';
 import 'package:atmos_trs_system/utils/dae1b2_template_fill.dart';
 import 'package:atmos_trs_system/utils/dae3_form_a_template_fill.dart';
 import 'package:atmos_trs_system/utils/dae_ae_styled_xlsx.dart';
+import 'package:atmos_trs_system/utils/dot_report_letterhead.dart';
 import 'package:atmos_trs_system/utils/dot_report_preview.dart';
 import 'package:atmos_trs_system/utils/ae_register_report_query.dart';
 import 'package:atmos_trs_system/utils/dot_var2_visitor_record_report.dart';
@@ -65,6 +66,10 @@ void applyDae3ReadableColumns(Sheet sheet) {
 class DotReportExportService {
   final http.Client _client;
   final bool _ownsClient;
+
+  /// Set for the duration of [exportCatalog] / [exportFilled] so the final
+  /// workbook encode can add a LETTERHEAD sheet without a second pass.
+  DotReportLetterhead? _activeLetterhead;
 
   DotReportExportService({http.Client? client})
       : _client = client ?? http.Client(),
@@ -122,7 +127,11 @@ class DotReportExportService {
     AeRegisterReportData aeRegister = AeRegisterReportData.empty,
     MiceReportData mice = MiceReportData.empty,
     CusExportOptions cusOptions = const CusExportOptions(),
+    DotReportLetterhead? letterhead,
   }) async {
+    final previous = _activeLetterhead;
+    if (letterhead != null) _activeLetterhead = letterhead;
+    try {
     final type = form.reportType;
     if (type != null && form.fillMode == DotFormFillMode.atmosFill) {
       return exportFilled(
@@ -182,6 +191,9 @@ class DotReportExportService {
       startDate: startDate,
       endDate: endDate,
     );
+    } finally {
+      if (letterhead != null) _activeLetterhead = previous;
+    }
   }
 
   Future<DotReportExportResult> exportFilled({
@@ -197,7 +209,11 @@ class DotReportExportService {
     AeRegisterReportData aeRegister = AeRegisterReportData.empty,
     MiceReportData mice = MiceReportData.empty,
     CusExportOptions cusOptions = const CusExportOptions(),
+    DotReportLetterhead? letterhead,
   }) async {
+    final previous = _activeLetterhead;
+    if (letterhead != null) _activeLetterhead = letterhead;
+    try {
     if (type == DotReportType.cusMice) {
       final template = await _cusTemplateBytes(type.catalogEntry);
       return buildCusWorkbook(
@@ -279,6 +295,9 @@ class DotReportExportService {
       case DotReportType.cusMice:
         throw StateError('unreachable');
     }
+    } finally {
+      if (letterhead != null) _activeLetterhead = previous;
+    }
   }
 
   // ------------------------------------------------------------ CUS MICE
@@ -310,6 +329,7 @@ class DotReportExportService {
     required DateTime endDate,
     CusExportOptions options = const CusExportOptions(),
     String templateSource = '',
+    DotReportLetterhead? letterhead,
   }) {
     final form = DotReportType.cusMice.catalogEntry;
     final preview = buildCusMicePreview(form: form, mice: mice, scopeLabel: scopeLabel);
@@ -401,6 +421,10 @@ class DotReportExportService {
         'Tourism Officer / Mayor names left blank — type them in the export panel to print them.',
     ];
     _writeGapsSheet(excel['ATMOS_GAPS'], gapList);
+    final previousHead = _activeLetterhead;
+    if (letterhead != null) _activeLetterhead = letterhead;
+    _stampLetterhead(excel);
+    if (letterhead != null) _activeLetterhead = previousHead;
     final first = layout == CusLayout.venuesOnly ? names.first : _cusSummarySheet;
     excel.setDefaultSheet(first);
 
@@ -773,6 +797,7 @@ class DotReportExportService {
       gaps.setColumnWidth(1, 88);
     }
 
+    _stampLetterhead(excel);
     final bytes = excel.encode() ?? <int>[];
 
     return DotReportExportResult(
@@ -866,6 +891,7 @@ class DotReportExportService {
       ]);
     }
 
+    _stampLetterhead(excel);
     final bytes = excel.encode() ?? templateBytes;
     final filename = var2XlsxFilename(
       municipalitySlug: scopeSlug,
@@ -1053,6 +1079,7 @@ class DotReportExportService {
     ];
     _writeGapsSheet(gaps, gapList);
 
+    _stampLetterhead(excel);
     final bytes = excel.encode() ?? templateBytes;
     final filename =
         'dot_dae3_filled_${scopeSlug}_${_ym(startDate)}_to_${_ym(endDate)}.xlsx';
@@ -1203,6 +1230,7 @@ class DotReportExportService {
     ];
     _writeGapsSheet(gapsSheet, gapList);
 
+    _stampLetterhead(excel);
     final bytes = excel.encode() ?? <int>[];
     final filename =
         'dot_dae3b2_domestic_filled_${scopeSlug}_${_ym(startDate)}_to_${_ym(endDate)}.xlsx';
@@ -1281,6 +1309,37 @@ class DotReportExportService {
   void _removeSheetIfExists(Excel excel, String name) {
     if (excel.sheets.containsKey(name)) {
       excel.delete(name);
+    }
+  }
+
+  /// Adds a LETTERHEAD sheet. Official DOT cell positions are left alone.
+  /// Zip-filled templates (DAE-1B.2, DAE-3 Form A) are not re-encoded; their
+  /// PDF carries the same heading.
+  void _stampLetterhead(Excel excel) {
+    final head = _activeLetterhead;
+    if (head == null) return;
+    const name = 'LETTERHEAD';
+    final current = excel.getDefaultSheet();
+    _removeSheetIfExists(excel, name);
+    final sheet = excel[name];
+    for (var i = 0; i < head.lines.length; i++) {
+      _writeRow(sheet, i, [head.lines[i]]);
+    }
+    var row = head.lines.length + 1;
+    for (final s in head.signatories) {
+      _writeRow(sheet, row, [s.caption]);
+      _writeRow(sheet, row + 1, [
+        s.name.trim().isEmpty ? '' : s.name.trim().toUpperCase(),
+      ]);
+      _writeRow(sheet, row + 2, [s.role]);
+      row += 4;
+    }
+    sheet.setColumnWidth(0, 46);
+    if (current != null &&
+        current.isNotEmpty &&
+        current != name &&
+        excel.sheets.containsKey(current)) {
+      excel.setDefaultSheet(current);
     }
   }
 

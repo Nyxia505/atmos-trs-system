@@ -646,7 +646,11 @@ Deno.serve(async (req) => {
       return jsonResponse({ ok: true, topic: TOPIC, skipped: true, reason: "already_sent" });
     }
     const copy = pushCopy(doc.fields, nowMs);
-    if (!copy.eligible) {
+    const created = timeMs(doc.fields, "createdAt");
+    const freshPost = created != null && nowMs - created < 14 * 24 * 60 * 60 * 1000;
+    // A post the admin just saved still notifies, even when the event day
+    // is already in the past. Backfill above keeps skipping old expired rows.
+    if (!copy.eligible && !(copy.phase === "expired" && freshPost)) {
       return jsonResponse({
         ok: true,
         topic: TOPIC,
