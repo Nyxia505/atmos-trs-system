@@ -465,10 +465,11 @@ class TripPlannerAnalyticsSnapshot {
   final int distinctDestinations;
   final int distinctMunicipalities;
 
-  /// Distinct non-empty [AnalyticTripPlan.touristId] values in [scoped].
+  /// Distinct non-empty [AnalyticTripPlan.touristId] values among every plan
+  /// in the period (finished + abandoned drafts) — users who used Trip Planner.
   final int uniquePlannerCount;
 
-  /// Scoped plans with no tourist id (omitted from [uniquePlannerCount]).
+  /// In-period plans with no tourist id (omitted from [uniquePlannerCount]).
   final int plansMissingTouristId;
 
   /// Finished itineraries in the selected period. Older plans with no status
@@ -483,7 +484,8 @@ class TripPlannerAnalyticsSnapshot {
   final int routeTypeMissing;
   final int skippedMissingTimestamp;
 
-  int get planCount => scoped.length;
+  /// All trip plans in the period (successful + abandoned).
+  int get planCount => successfulCount + abandonedCount;
 
   int get coastalPercent =>
       coastal + highland == 0 ? 0 : (coastal / (coastal + highland) * 100).round();
@@ -495,8 +497,7 @@ class TripPlannerAnalyticsSnapshot {
     required TripTrendWindow window,
   }) {
     var skipped = 0;
-    var abandoned = 0;
-    final scoped = <AnalyticTripPlan>[];
+    final inPeriod = <AnalyticTripPlan>[];
     for (final row in plans) {
       final at = row.savedAt;
       if (at == null) {
@@ -504,11 +505,17 @@ class TripPlannerAnalyticsSnapshot {
         continue;
       }
       if (!window.contains(at)) continue;
+      inPeriod.add(row);
+    }
+
+    final completed = <AnalyticTripPlan>[];
+    var abandoned = 0;
+    for (final row in inPeriod) {
       if (row.plan.status == SavedTripPlan.statusDraft) {
         abandoned++;
-        continue;
+      } else {
+        completed.add(row);
       }
-      scoped.add(row);
     }
 
     final destCounts = <String, int>{};
@@ -538,14 +545,19 @@ class TripPlannerAnalyticsSnapshot {
     final plannerIds = <String>{};
     var missingTouristId = 0;
 
-    for (final row in scoped) {
-      final plan = row.plan;
+    // Unique planners: anyone who used Trip Planner (draft or finished).
+    for (final row in inPeriod) {
       final touristId = row.touristId.trim();
       if (touristId.isEmpty) {
         missingTouristId++;
       } else {
         plannerIds.add(touristId);
       }
+    }
+
+    // Destinations, municipalities, starts/ends/routes, duration: successful only.
+    for (final row in completed) {
+      final plan = row.plan;
       final spots = destinationEntries(plan);
       for (final spot in spots) {
         destCounts[spot.id] = (destCounts[spot.id] ?? 0) + 1;
@@ -565,12 +577,6 @@ class TripPlannerAnalyticsSnapshot {
         final pair = '$start → $end';
         routeCounts[pair] = (routeCounts[pair] ?? 0) + 1;
       }
-      final label = durationLabel(plan);
-      if (label != null) {
-        durationCounts[label] = (durationCounts[label] ?? 0) + 1;
-        daySum += dayCount(plan);
-        dayPlans++;
-      }
       if (plan.routeType == 'coastal') {
         coastalCount++;
       } else if (plan.routeType == 'highland') {
@@ -578,12 +584,17 @@ class TripPlannerAnalyticsSnapshot {
       } else {
         missingRoute++;
       }
+      final label = durationLabel(plan);
+      if (label == null) continue;
+      durationCounts[label] = (durationCounts[label] ?? 0) + 1;
+      daySum += dayCount(plan);
+      dayPlans++;
     }
 
     return TripPlannerAnalyticsSnapshot._(
-      scoped: scoped,
+      scoped: completed,
       series: fillTrendSeries(savedAt: [
-        for (final row in scoped)
+        for (final row in completed)
           if (row.savedAt != null) row.savedAt!,
       ], window: window),
       destinations: _rank(destCounts, (id) => destLabel[id] ?? id, destMuni),
@@ -599,7 +610,7 @@ class TripPlannerAnalyticsSnapshot {
       distinctMunicipalities: muniCounts.length,
       uniquePlannerCount: plannerIds.length,
       plansMissingTouristId: missingTouristId,
-      successfulCount: scoped.length,
+      successfulCount: completed.length,
       abandonedCount: abandoned,
       averageDays: dayPlans == 0 ? null : daySum / dayPlans,
       coastal: coastalCount,

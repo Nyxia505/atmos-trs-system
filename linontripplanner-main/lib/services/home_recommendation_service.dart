@@ -150,10 +150,8 @@ class HomeRecommendationService {
         .fold<int>(0, (a, b) => a > b ? a : b);
     final now = DateTime.now().millisecondsSinceEpoch;
 
-    // Prefer OPTACA-curated Featured Destinations when the admin catalog is set.
-    // Use [hasCuratedFeaturedSpots] — this class also has a [featuredSpots] method.
-    // Never fall back to popularity ranking while curated data exists; unmatched
-    // names still show via [touristSpotFromFeatured].
+    // Featured Spots = OPTACA admin catalog only. No auto popularity fill.
+    // Unmatched curated names still show via [touristSpotFromFeatured].
     if (hasCuratedFeaturedSpots) {
       final curatedFeatured = <ScoredHomeSpot>[];
       final seen = <String>{};
@@ -188,37 +186,7 @@ class HomeRecommendationService {
       }
       _featured = curatedFeatured;
     } else {
-      final featuredScored = <ScoredHomeSpot>[];
-      for (final spot in catalog) {
-        final ratingScore = computeRatingScore(
-          averageStars: spot.rating,
-          ratingCount: _effectiveRatingCount(spot),
-          maxRatingCount: maxRatingCount,
-        );
-        final qrPop = _normalizeCount(qrVisitCounts[spot] ?? 0, maxQrVisits);
-        final catalogPop = _normalizeCount(spot.visitors, maxVisitors);
-        final popularity = maxQrVisits > 0
-            ? (qrPop * 0.75 + catalogPop * 0.25)
-            : catalogPop;
-        final recent = _recentEngagement(spot.updatedAtMs, now);
-        final quality = _qualityScore(spot);
-        final featuredScore = popularity * 0.40 +
-            ratingScore * 0.30 +
-            recent * 0.20 +
-            quality * 0.10;
-        featuredScored.add(
-          ScoredHomeSpot(
-            spot: spot,
-            score: featuredScore,
-            ratingScore: ratingScore,
-            popularity: popularity,
-            recentEngagement: recent,
-            quality: quality,
-          ),
-        );
-      }
-      featuredScored.sort((a, b) => b.score.compareTo(a.score));
-      _featured = featuredScored.take(featuredLimit).toList(growable: false);
+      _featured = const [];
     }
 
     final featuredKeys = {

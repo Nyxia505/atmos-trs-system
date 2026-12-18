@@ -234,7 +234,33 @@ Future<DirectionsResult> getOrderedRoadRoute(
     } else {
       merged.addAll(segment.skip(1));
     }
-    // Snap each leg onto the actual stop so the blue line reaches the pin.
+    // Router often snaps beaches/barangay pins to a nearby highway node
+    // (e.g. Oroquieta poblacion while El Triunfo sits further south).
+    // Extend with a real last-mile road leg when the gap is material.
+    final gapKm = haversineDistanceKm(
+      merged.last.latitude,
+      merged.last.longitude,
+      to.point.latitude,
+      to.point.longitude,
+    );
+    if (gapKm > 0.04) {
+      final lastMile = await _cachedDirections([merged.last, to.point]);
+      final spur = lastMile.polyline;
+      if (spur != null && spur.length >= 2) {
+        merged.addAll(spur.skip(1));
+        if (lastMile.distanceMeters != null) {
+          meters += lastMile.distanceMeters!;
+        } else {
+          haveMeters = false;
+        }
+        if (lastMile.durationSeconds != null) {
+          seconds += lastMile.durationSeconds!;
+        } else {
+          haveSeconds = false;
+        }
+      }
+    }
+    // Always terminate on the actual stop pin.
     if (!_nearlySameLatLng(merged.last, to.point)) {
       merged.add(to.point);
     }
@@ -256,14 +282,10 @@ Future<DirectionsResult> getOrderedRoadRoute(
           'No valid road route from ${stops.first.place} to ${stops.last.place}.',
     );
   }
-  if (!_nearlySameLatLng(merged.first, stops.first.point)) {
-    merged.insert(0, stops.first.point);
-  }
-  if (!_nearlySameLatLng(merged.last, stops.last.point)) {
-    merged.add(stops.last.point);
-  }
+  await _extendPolylineToPin(merged, stops.first.point, atStart: true);
+  await _extendPolylineToPin(merged, stops.last.point, atStart: false);
   return DirectionsResult(
-    polyline: merged,
+    polyline: List<LatLng>.from(merged),
     distanceMeters: haveMeters ? meters : null,
     durationSeconds: haveSeconds ? seconds : null,
   );
@@ -272,6 +294,45 @@ Future<DirectionsResult> getOrderedRoadRoute(
 bool _nearlySameLatLng(LatLng a, LatLng b) {
   return (a.latitude - b.latitude).abs() < 1e-5 &&
       (a.longitude - b.longitude).abs() < 1e-5;
+}
+
+/// Ensure [line] starts or ends on [pin], preferring a short road spur when the
+/// gap is more than ~40 m (straight fallback otherwise).
+Future<void> _extendPolylineToPin(
+  List<LatLng> line,
+  LatLng pin, {
+  required bool atStart,
+}) async {
+  if (line.isEmpty) {
+    line.add(pin);
+    return;
+  }
+  final edge = atStart ? line.first : line.last;
+  if (_nearlySameLatLng(edge, pin)) return;
+  final gapKm = haversineDistanceKm(
+    edge.latitude,
+    edge.longitude,
+    pin.latitude,
+    pin.longitude,
+  );
+  if (gapKm > 0.04) {
+    final spurResult = atStart
+        ? await _cachedDirections([pin, edge])
+        : await _cachedDirections([edge, pin]);
+    final spur = spurResult.polyline;
+    if (spur != null && spur.length >= 2) {
+      if (atStart) {
+        line.insertAll(0, spur.sublist(0, spur.length - 1));
+      } else {
+        line.addAll(spur.skip(1));
+      }
+    }
+  }
+  if (atStart) {
+    if (!_nearlySameLatLng(line.first, pin)) line.insert(0, pin);
+  } else if (!_nearlySameLatLng(line.last, pin)) {
+    line.add(pin);
+  }
 }
 
 /// Computes the road route from [start] to [end], going [direction] around

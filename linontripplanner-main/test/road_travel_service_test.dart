@@ -33,6 +33,52 @@ void main() {
     expect(leg.durationMinutes, 0);
   });
 
+  test('transport mode minutes: motorcycle < car < public for same road leg', () {
+    const driveSec = 20 * 60.0; // 20 min free-flow driving
+    const km = 12.0;
+    final car = RoadTravelService.minutesForTransportMode(
+      drivingSeconds: driveSec,
+      distanceKm: km,
+      mode: 'Car',
+    );
+    final moto = RoadTravelService.minutesForTransportMode(
+      drivingSeconds: driveSec,
+      distanceKm: km,
+      mode: 'Motorcycle',
+    );
+    final pub = RoadTravelService.minutesForTransportMode(
+      drivingSeconds: driveSec,
+      distanceKm: km,
+      mode: 'Public Transport',
+    );
+    expect(moto, lessThan(car));
+    expect(car, lessThan(pub));
+    expect(pub, greaterThanOrEqualTo(driveSec / 60 + 10));
+  });
+
+  test('travelMinutesForKm stays ordered by transport mode', () {
+    const km = 10.0;
+    final car = travelMinutesForKm(km, 'Car');
+    final moto = travelMinutesForKm(km, 'Motorcycle');
+    final pub = travelMinutesForKm(km, 'Public Transport');
+    expect(moto, lessThan(car));
+    expect(car, lessThan(pub));
+  });
+
+  test('short public-transport hops include boarding wait', () {
+    final short = RoadTravelService.minutesForTransportMode(
+      drivingSeconds: 5 * 60,
+      distanceKm: 2.0,
+      mode: 'Public Transport',
+    );
+    final carShort = RoadTravelService.minutesForTransportMode(
+      drivingSeconds: 5 * 60,
+      distanceKm: 2.0,
+      mode: 'Car',
+    );
+    expect(short, greaterThan(carShort + 5));
+  });
+
   test('buildRouteEstimate marks missing cache as pending, not fake km', () {
     // Use spots with coords so we don't hit unreachable-missing-coords path.
     final a = TouristSpot(

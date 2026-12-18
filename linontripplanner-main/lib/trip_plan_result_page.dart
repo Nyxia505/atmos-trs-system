@@ -11,6 +11,7 @@ import 'trip_preferences_store.dart';
 import 'trip_recommendation_engine.dart';
 import 'itinerary_transport_service.dart';
 import 'trip_route_fare_service.dart';
+import 'tourist_plan/tourist_travel_estimates.dart';
 import 'services/spot_ratings_store.dart';
 import 'widgets/municipality_image.dart';
 import 'widgets/responsive_layout.dart';
@@ -1235,11 +1236,7 @@ class _TripPlanResultPageState extends State<TripPlanResultPage> {
     return schedules;
   }
 
-  int _stayMinutesForSpot(TouristSpot spot) {
-    if (spot.isHotel) return 180;
-    if (spot.type == 'Nature' || spot.type == 'Adventure') return 150;
-    return 120;
-  }
+  int _stayMinutesForSpot(TouristSpot spot) => estimatedStayMinutes(spot);
 
   int _transferMinutesByMode() {
     switch (widget.transportMode) {
@@ -1691,8 +1688,10 @@ class _ItinerarySpotPickerSheetState extends State<_ItinerarySpotPickerSheet> {
         .where(
           (s) =>
               s.name.toLowerCase().contains(q) ||
-              s.location.toLowerCase().contains(q) ||
-              s.type.toLowerCase().contains(q),
+              s.displayName.toLowerCase().contains(q) ||
+              s.category.toLowerCase().contains(q) ||
+              s.type.toLowerCase().contains(q) ||
+              s.location.toLowerCase().contains(q),
         )
         .toList();
   }

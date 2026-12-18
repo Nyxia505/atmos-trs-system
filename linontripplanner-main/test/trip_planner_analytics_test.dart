@@ -294,7 +294,7 @@ void main() {
       expect(aloran.percentOf(20), 5);
     });
 
-    test('uses total saved plans as the destination bar denominator', () {
+    test('uses successful plans as the destination bar denominator', () {
       final window = TripTrendWindow.monthly(2026);
       final snapshot = TripPlannerAnalyticsSnapshot.compute(
         window: window,
@@ -316,10 +316,49 @@ void main() {
       final aloran = snapshot.destinations.firstWhere(
         (r) => r.label.toLowerCase().contains('aloran'),
       );
-      expect(snapshot.planCount, 20);
+      expect(snapshot.successfulCount, 20);
       expect(aloran.count, 3);
-      expect(aloran.percentOf(snapshot.planCount), 15);
-      expect(aloran.barOf(snapshot.planCount), closeTo(0.15, 0.0001));
+      expect(aloran.percentOf(snapshot.successfulCount), 15);
+      expect(aloran.barOf(snapshot.successfulCount), closeTo(0.15, 0.0001));
+    });
+
+    test('destinations and routes ignore abandoned drafts', () {
+      final window = TripTrendWindow.daily(2026, 10);
+      final snapshot = TripPlannerAnalyticsSnapshot.compute(
+        window: window,
+        plans: [
+          _row(
+            'done',
+            DateTime(2026, 10, 1),
+            start: 'Ozamiz City',
+            end: 'Ozamiz City',
+            spots: const [
+              ['Aloran Viewpoint'],
+            ],
+            touristId: 'u1',
+          ),
+          _row(
+            'left',
+            DateTime(2026, 10, 2),
+            start: 'Oroquieta City',
+            end: 'Sapang Dalaga',
+            spots: const [
+              ['Hoyohoy Highland'],
+            ],
+            touristId: 'u2',
+            status: SavedTripPlan.statusDraft,
+          ),
+        ],
+      );
+      expect(snapshot.destinations.length, 1);
+      expect(
+        snapshot.destinations.first.label.toLowerCase().contains('aloran'),
+        isTrue,
+      );
+      expect(snapshot.starts.single.label, 'Ozamiz City');
+      expect(snapshot.ends.single.label, 'Ozamiz City');
+      expect(snapshot.routes.length, 1);
+      expect(snapshot.routes.single.count, 1);
     });
 
     test('counts a municipality once even when it is start and end', () {
@@ -414,6 +453,82 @@ void main() {
       expect(snapshot.averageDays, 3);
     });
 
+    test('average duration ignores abandoned drafts', () {
+      final window = TripTrendWindow.daily(2026, 10);
+      final snapshot = TripPlannerAnalyticsSnapshot.compute(
+        window: window,
+        plans: [
+          _row('done', DateTime(2026, 10, 1), tripDays: 2, touristId: 'u1'),
+          _row(
+            'left',
+            DateTime(2026, 10, 2),
+            tripDays: 30,
+            touristId: 'u2',
+            status: SavedTripPlan.statusDraft,
+          ),
+        ],
+      );
+      expect(snapshot.averageDays, 2);
+      expect(snapshot.successfulCount, 1);
+      expect(snapshot.abandonedCount, 1);
+    });
+
+    test('trend series counts successful plans only', () {
+      final window = TripTrendWindow.monthly(2026);
+      final snapshot = TripPlannerAnalyticsSnapshot.compute(
+        window: window,
+        plans: [
+          _row('done1', DateTime(2026, 12, 1), touristId: 'u1'),
+          _row('done2', DateTime(2026, 12, 2), touristId: 'u2'),
+          _row(
+            'left1',
+            DateTime(2026, 12, 3),
+            touristId: 'u3',
+            status: SavedTripPlan.statusDraft,
+          ),
+          _row(
+            'left2',
+            DateTime(2026, 12, 4),
+            touristId: 'u4',
+            status: SavedTripPlan.statusDraft,
+          ),
+        ],
+      );
+      final dec = snapshot.series.firstWhere((p) => p.label == 'Dec');
+      expect(dec.count, 2);
+      expect(snapshot.successfulCount, 2);
+      expect(snapshot.abandonedCount, 2);
+    });
+
+    test('municipalities covered ignores abandoned drafts', () {
+      final window = TripTrendWindow.daily(2026, 10);
+      final snapshot = TripPlannerAnalyticsSnapshot.compute(
+        window: window,
+        plans: [
+          _row(
+            'done',
+            DateTime(2026, 10, 1),
+            start: 'Ozamiz City',
+            end: 'Ozamiz City',
+            touristId: 'u1',
+          ),
+          _row(
+            'left',
+            DateTime(2026, 10, 2),
+            start: 'Tangub City',
+            end: 'Jimenez',
+            touristId: 'u2',
+            status: SavedTripPlan.statusDraft,
+          ),
+        ],
+      );
+      expect(snapshot.distinctMunicipalities, 1);
+      expect(
+        snapshot.municipalityRanks.any((r) => r.label.contains('Tangub')),
+        isFalse,
+      );
+    });
+
     test('unique planners count distinct tourist ids in the period', () {
       final window = TripTrendWindow.daily(2026, 10);
       final snapshot = TripPlannerAnalyticsSnapshot.compute(
@@ -447,8 +562,41 @@ void main() {
       );
       expect(snapshot.successfulCount, 1);
       expect(snapshot.abandonedCount, 1);
-      expect(snapshot.planCount, 1);
-      expect(snapshot.uniquePlannerCount, 1);
+      expect(snapshot.planCount, 2);
+      // Unique planners = anyone who used Trip Planner (finish or abandon).
+      expect(snapshot.uniquePlannerCount, 2);
+    });
+
+    test('unique planners include draft users in the period', () {
+      final window = TripTrendWindow.daily(2026, 10);
+      final snapshot = TripPlannerAnalyticsSnapshot.compute(
+        window: window,
+        plans: [
+          _row(
+            'd1',
+            DateTime(2026, 10, 1),
+            touristId: 'u1',
+            status: SavedTripPlan.statusDraft,
+          ),
+          _row(
+            'd2',
+            DateTime(2026, 10, 2),
+            touristId: 'u1',
+            status: SavedTripPlan.statusDraft,
+          ),
+          _row(
+            'd3',
+            DateTime(2026, 10, 3),
+            touristId: 'u2',
+            status: SavedTripPlan.statusDraft,
+          ),
+          _row('done', DateTime(2026, 10, 4), touristId: 'u3'),
+        ],
+      );
+      expect(snapshot.uniquePlannerCount, 3);
+      expect(snapshot.abandonedCount, 3);
+      expect(snapshot.successfulCount, 1);
+      expect(snapshot.planCount, 4);
     });
   });
 }

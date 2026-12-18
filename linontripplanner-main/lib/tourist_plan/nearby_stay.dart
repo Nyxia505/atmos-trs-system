@@ -139,6 +139,25 @@ bool _nonLodgingCategory(String t) {
   return blocked.any(t.contains);
 }
 
+/// True when a tourist-spot catalog entry is real overnight lodging.
+///
+/// Day-visit types (Nature / Adventure / Culture / Food) are never shown in
+/// "Where to Stay Tonight?" — even if the name contains "Resort".
+bool catalogSpotIsLodging(TouristSpot spot) {
+  final type = spot.type.trim().toLowerCase();
+  if (type == 'hotel') return true;
+  if (type == 'nature' ||
+      type == 'adventure' ||
+      type == 'culture' ||
+      type == 'food') {
+    return false;
+  }
+  // Relaxation / other: require an explicit lodging category — not name-only.
+  final cat = spot.category.trim();
+  if (cat.isEmpty) return false;
+  return stayTypeMatches(cat);
+}
+
 /// Loads registered accommodations and ranks them near [anchor].
 class NearbyStayFinder {
   NearbyStayFinder._();
@@ -147,10 +166,24 @@ class NearbyStayFinder {
   List<NearbyStay>? _establishments;
   Future<void>? _loading;
 
-  Future<List<NearbyStay>> near(TouristSpot anchor, {int limit = 6}) async {
+  Future<List<NearbyStay>> near(
+    TouristSpot anchor, {
+    int limit = 6,
+    Set<String> excludeNames = const {},
+  }) async {
     await _ensureLoaded();
+    final blocked = {
+      for (final n in excludeNames) n.trim().toLowerCase(),
+    }..removeWhere((n) => n.isEmpty);
     final measured = <NearbyStay>[];
     for (final stay in _establishments ?? const <NearbyStay>[]) {
+      if (blocked.contains(stay.name.trim().toLowerCase())) continue;
+      // Registered establishments first; skip catalog day-visit leftovers.
+      if (stay.source == 'catalog' &&
+          !stayTypeMatches(stay.typeLabel) &&
+          stay.typeLabel.toLowerCase() != 'accommodation') {
+        continue;
+      }
       final measuredStay = _withDistance(anchor, stay);
       if (measuredStay != null) measured.add(measuredStay);
     }
@@ -180,7 +213,7 @@ class NearbyStayFinder {
           s,
     ];
 
-    var ranked = rankNearbyStays(boosted, limit: limit);
+    var ranked = rankNearbyStays(boosted, limit: limit * 2);
     // Restore true distances from the unboosted list for display.
     if (ranked.isNotEmpty) {
       final byId = {for (final s in measured) s.id: s};
@@ -188,15 +221,33 @@ class NearbyStayFinder {
         for (final s in ranked) byId[s.id] ?? s,
       ];
     }
+    // Prefer registered accommodations over catalog tourist spots.
+    ranked.sort((a, b) {
+      final as = a.source == 'registered' ? 0 : (a.source == 'openstreetmap' ? 1 : 2);
+      final bs = b.source == 'registered' ? 0 : (b.source == 'openstreetmap' ? 1 : 2);
+      final bySource = as.compareTo(bs);
+      if (bySource != 0) return bySource;
+      return compareStayCloseness(a, b);
+    });
+    ranked = ranked.take(limit).toList();
 
     if (ranked.isEmpty) {
       ranked = await _osmNear(anchor, limit: limit);
+      if (blocked.isNotEmpty) {
+        ranked = [
+          for (final s in ranked)
+            if (!blocked.contains(s.name.trim().toLowerCase())) s,
+        ];
+      }
     }
     return ranked;
   }
 
-  Future<NearbyStay?> closest(TouristSpot anchor) async {
-    final list = await near(anchor, limit: 1);
+  Future<NearbyStay?> closest(
+    TouristSpot anchor, {
+    Set<String> excludeNames = const {},
+  }) async {
+    final list = await near(anchor, limit: 1, excludeNames: excludeNames);
     return list.isEmpty ? null : list.first;
   }
 
@@ -244,7 +295,8 @@ class NearbyStayFinder {
     }
 
     for (final spot in allSpots) {
-      if (!_catalogStay(spot)) continue;
+      // Only real lodging catalog entries — never Nature "Beach Resort" day spots.
+      if (!catalogSpotIsLodging(spot)) continue;
       if (!seen.add(spot.name.toLowerCase())) continue;
       out.add(
         NearbyStay(
@@ -275,28 +327,6 @@ class NearbyStayFinder {
     if (blob.contains('guest')) return 'Guesthouse';
     if (spot.type == 'hotel') return 'Hotel';
     return 'Accommodation';
-  }
-
-  bool _catalogStay(TouristSpot spot) {
-    // Food is not lodging in this app; Relaxation alone is too broad (beaches).
-    if (spot.type == 'Food') return false;
-    final blob = '${spot.type} ${spot.category} ${spot.name}'.toLowerCase();
-    const lodging = [
-      'hotel',
-      'resort',
-      ' inn',
-      'inn ',
-      'homestay',
-      'pension',
-      'guesthouse',
-      'guest house',
-      'lodging',
-      'hostel',
-      'motel',
-      'transient',
-    ];
-    if (lodging.any(blob.contains)) return true;
-    return spot.type == 'hotel';
   }
 
   NearbyStay _fromEstablishment(

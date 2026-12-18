@@ -968,61 +968,45 @@ List<TouristSpot> get recommendedSpots {
   return list;
 }
 
-/// Featured spots for home banner: admin `featured_spots` order, else top-rated.
+/// Featured spots for home banner: admin `featured_spots` only (no auto fill).
 List<FeaturedSpot> get recommendedFeaturedForBanner {
-  if (hasCuratedFeaturedSpots) {
-    final list = effectiveCuratedFeaturedSpots.map((f) {
-      var linked = allSpots
-          .where(
-            (s) =>
-                normalizeTourismNameKey(s.name) ==
-                normalizeTourismNameKey(f.name),
-          )
-          .toList();
-      if (linked.isEmpty) {
-        final fuzzy = findTouristSpotByNameFuzzy(f.name);
-        if (fuzzy != null) linked = [fuzzy];
-      }
-      if (linked.isEmpty) return f;
-      linked.sort((a, b) {
-        final aHas = a.imagePath.trim().isNotEmpty ? 1 : 0;
-        final bHas = b.imagePath.trim().isNotEmpty ? 1 : 0;
-        return bHas.compareTo(aHas);
-      });
-      final spot = linked.first;
-      // Left empty when neither record has one — the banner then resolves the
-      // photo from Supabase by spot name.
-      var mergedPath = f.imagePath.trim();
-      if (mergedPath.isEmpty) mergedPath = spot.imagePath.trim();
-      return FeaturedSpot(
-        name: f.name,
-        priceRange: f.priceRange.isNotEmpty ? f.priceRange : spot.priceRange,
-        rating: f.rating > 0 ? f.rating : spot.rating,
-        imagePath: mergedPath,
-      );
-    }).toList();
-    final seen = <String>{};
-    // Keep OPTACA admin order — do not re-rank or pad with non-curated spots.
-    return list
-        .where((f) => f.name.trim().isNotEmpty)
-        .where((f) => seen.add(normalizeTourismNameKey(f.name)))
-        .toList(growable: false);
-  }
-  final topSpots = List<TouristSpot>.from(allSpots)
-    ..sort((a, b) => b.rating.compareTo(a.rating));
+  if (!hasCuratedFeaturedSpots) return const <FeaturedSpot>[];
+  final list = effectiveCuratedFeaturedSpots.map((f) {
+    var linked = allSpots
+        .where(
+          (s) =>
+              normalizeTourismNameKey(s.name) ==
+              normalizeTourismNameKey(f.name),
+        )
+        .toList();
+    if (linked.isEmpty) {
+      final fuzzy = findTouristSpotByNameFuzzy(f.name);
+      if (fuzzy != null) linked = [fuzzy];
+    }
+    if (linked.isEmpty) return f;
+    linked.sort((a, b) {
+      final aHas = a.imagePath.trim().isNotEmpty ? 1 : 0;
+      final bHas = b.imagePath.trim().isNotEmpty ? 1 : 0;
+      return bHas.compareTo(aHas);
+    });
+    final spot = linked.first;
+    // Left empty when neither record has one — the banner then resolves the
+    // photo from Supabase by spot name.
+    var mergedPath = f.imagePath.trim();
+    if (mergedPath.isEmpty) mergedPath = spot.imagePath.trim();
+    return FeaturedSpot(
+      name: f.name,
+      priceRange: f.priceRange.isNotEmpty ? f.priceRange : spot.priceRange,
+      rating: f.rating > 0 ? f.rating : spot.rating,
+      imagePath: mergedPath,
+    );
+  }).toList();
   final seen = <String>{};
-  return topSpots
-      .where((s) => seen.add(normalizeTourismNameKey(s.name)))
-      .take(8)
-      .map(
-        (s) => FeaturedSpot(
-          name: s.name,
-          priceRange: s.priceRange,
-          rating: s.rating,
-          imagePath: s.imagePath.trim(),
-        ),
-      )
-      .toList();
+  // Keep OPTACA admin order — do not re-rank or pad with non-curated spots.
+  return list
+      .where((f) => f.name.trim().isNotEmpty)
+      .where((f) => seen.add(normalizeTourismNameKey(f.name)))
+      .toList(growable: false);
 }
 
 final List<AppUser> users = <AppUser>[];

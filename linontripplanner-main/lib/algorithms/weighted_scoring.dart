@@ -1,5 +1,5 @@
 import '../data.dart';
-import 'content_based_filtering.dart';
+import 'interest_matching.dart';
 import 'trip_algorithm_models.dart';
 
 /// Weighted Scoring Algorithm — combines interest, budget, rating, transport, behavior.
@@ -58,13 +58,12 @@ class WeightedScoring {
   }) {
     final spot = input.spot;
     final reasons = <String>[];
-    final matched = selectedInterests.isEmpty
-        ? ContentBasedFiltering.spotInterests(spot)
-        : ContentBasedFiltering.spotInterests(spot)
-            .intersection(selectedInterests);
 
     double interestComponent;
     if (selectedInterests.isNotEmpty) {
+      if (!InterestMatching.matches(spot, selectedInterests)) return null;
+      final matched =
+          InterestMatching.matchedSelectedInterests(spot, selectedInterests);
       if (matched.isEmpty) return null;
       final frac = matched.length / selectedInterests.length;
       interestComponent =

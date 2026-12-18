@@ -143,6 +143,8 @@ class TripRouteMapViewState extends State<TripRouteMapView> {
         oldWidget.start.name != widget.start.name ||
         oldWidget.end.name != widget.end.name ||
         _stopKey(oldWidget.visitStops) != _stopKey(widget.visitStops) ||
+        _pinKey(oldWidget.startPinPoint) != _pinKey(widget.startPinPoint) ||
+        _pinKey(oldWidget.endPinPoint) != _pinKey(widget.endPinPoint) ||
         !_sameSpotNames(oldWidget.spots, widget.spots)) {
       _fetchDirections();
     }
@@ -157,6 +159,10 @@ class TripRouteMapViewState extends State<TripRouteMapView> {
         )
         .join('|');
   }
+
+  String _pinKey(LatLng? p) => p == null
+      ? ''
+      : '${p.latitude.toStringAsFixed(5)},${p.longitude.toStringAsFixed(5)}';
 
   bool _sameSpotNames(List<TouristSpot> a, List<TouristSpot> b) {
     if (a.length != b.length) return false;
@@ -235,9 +241,10 @@ class TripRouteMapViewState extends State<TripRouteMapView> {
       direction: widget.direction,
     );
     if (!mounted || generation != _fetchGeneration) return;
+    final line = _polylineReachingPins(result.polyline, stops);
     setState(() {
       _loadingDirections = false;
-      _roadRoutePoints = result.polyline;
+      _roadRoutePoints = line;
       _routeKm = result.distanceMeters == null
           ? null
           : result.distanceMeters! / 1000;
@@ -246,21 +253,39 @@ class TripRouteMapViewState extends State<TripRouteMapView> {
           : (result.durationSeconds! / 60).round();
       _directionsErrorStatus = result.errorStatus;
       _directionsErrorMessage = result.errorMessage;
-      _directionsFailed = result.polyline == null ||
-          (result.polyline != null && result.polyline!.length < 2);
+      _directionsFailed = line == null || line.length < 2;
     });
     _emitDirectionsStatus();
-    if (result.polyline != null &&
-        result.polyline!.length >= 2 &&
-        !_navigateFromLive) {
+    if (line != null && line.length >= 2 && !_navigateFromLive) {
       Future.delayed(const Duration(milliseconds: 200), () {
         if (mounted) fitRouteBounds();
       });
     }
   }
 
+  /// Guarantee the drawn line starts/ends on the trip pins (El Triunfo, etc.).
+  List<LatLng>? _polylineReachingPins(
+    List<LatLng>? raw,
+    List<RoadStop> stops,
+  ) {
+    if (raw == null || raw.length < 2) {
+      if (stops.length < 2) return raw;
+      return [for (final s in stops) s.point];
+    }
+    final line = List<LatLng>.from(raw);
+    final start = stops.isEmpty ? widget.startPinPoint : stops.first.point;
+    final end = stops.isEmpty ? widget.endPinPoint : stops.last.point;
+    if (start != null && !_samePosition(line.first, start)) {
+      line.insert(0, start);
+    }
+    if (end != null && !_samePosition(line.last, end)) {
+      line.add(end);
+    }
+    return line;
+  }
+
   List<RoadStop> get _directionsStops {
-    var base = widget.visitStops != null && widget.visitStops!.length >= 2
+    var base = widget.visitStops != null && widget.visitStops!.isNotEmpty
         ? _orderedStops(widget.visitStops!)
         : _routeStops;
     // Always include explicit start/end pins so the blue line reaches them
@@ -481,14 +506,16 @@ class TripRouteMapViewState extends State<TripRouteMapView> {
       compact: widget.compact,
       routeLinePoints: line,
       roadFollowing: line.length >= 2,
-      startPinPoint: widget.visitStops != null
-          ? widget.startPinPoint
-          : (widget.startPinPoint ?? _startPosition),
+      startPinPoint: widget.startPinPoint ??
+          (widget.visitStops != null && widget.visitStops!.isNotEmpty
+              ? widget.visitStops!.first.point
+              : _startPosition),
       startPinTitle: widget.startPinTitle,
       startPinDetail: widget.startPinDetail,
-      endPinPoint: widget.visitStops != null
-          ? widget.endPinPoint
-          : (widget.endPinPoint ?? _endPosition),
+      endPinPoint: widget.endPinPoint ??
+          (widget.visitStops != null && widget.visitStops!.isNotEmpty
+              ? widget.visitStops!.last.point
+              : _endPosition),
       endPinTitle: widget.endPinTitle,
       endPinDetail: widget.endPinDetail,
       busMarkers: widget.busMarkers,

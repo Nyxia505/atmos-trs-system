@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:trip_plan/admin_announcements_tab.dart';
 import 'package:trip_plan/admin_event_form_page.dart';
 import 'package:trip_plan/catalog_targeting.dart';
 import 'package:trip_plan/data.dart';
+import 'package:trip_plan/governor_events_feed.dart';
 
 void main() {
   test('governor feed shows upcoming, then ongoing, then recent expired', () {

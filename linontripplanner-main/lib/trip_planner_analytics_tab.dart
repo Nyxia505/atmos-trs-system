@@ -233,14 +233,14 @@ class _TripPlannerAnalyticsTabState extends State<TripPlannerAnalyticsTab> {
             title: 'Popular Tourist Destinations',
             icon: Icons.place_rounded,
             rows: stats.destinations,
-            totalPlans: stats.planCount,
+            totalPlans: stats.successfulCount,
             kind: _RankThumbKind.destination,
           ),
           _rankedCard(
             title: 'Municipality Analytics',
             icon: Icons.apartment_rounded,
             rows: stats.municipalityRanks,
-            totalPlans: stats.planCount,
+            totalPlans: stats.successfulCount,
             kind: _RankThumbKind.municipality,
           ),
         ),
@@ -261,7 +261,8 @@ class _TripPlannerAnalyticsTabState extends State<TripPlannerAnalyticsTab> {
         icon: Icons.people_alt_outlined,
         label: 'Unique planners',
         value: '${stats.uniquePlannerCount}',
-        subtitle: 'Distinct tourists with a saved plan in this period',
+        subtitle:
+            'How many users used Trip Planner — successful or abandoned',
       ),
       _StatCard(
         icon: Icons.badge_outlined,
@@ -285,11 +286,13 @@ class _TripPlannerAnalyticsTabState extends State<TripPlannerAnalyticsTab> {
         icon: Icons.map_outlined,
         label: 'Total trip plans',
         value: '${stats.planCount}',
+        subtitle: 'Successful + abandoned in this period',
       ),
       _StatCard(
         icon: Icons.place_outlined,
         label: 'Total planned destinations',
         value: '${stats.distinctDestinations}',
+        subtitle: 'Distinct spots in successful itineraries only',
       ),
       _StatCard(
         icon: Icons.access_time_rounded,
@@ -297,11 +300,13 @@ class _TripPlannerAnalyticsTabState extends State<TripPlannerAnalyticsTab> {
         value: stats.averageDays == null
             ? '—'
             : '${stats.averageDays!.toStringAsFixed(1)} days',
+        subtitle: 'Average trip length (days) for successful itineraries only',
       ),
       _StatCard(
         icon: Icons.location_city_outlined,
         label: 'Municipalities covered',
         value: '${stats.distinctMunicipalities}',
+        subtitle: 'Distinct LGUs in successful itineraries only',
       ),
     ];
     final missingNote = stats.plansMissingTouristId > 0
@@ -1380,7 +1385,7 @@ class _TripTrendLineChartState extends State<_TripTrendLineChart> {
                       children: [
                         TextSpan(
                           text:
-                              '${spot.y.round()} trip '
+                              '${spot.y.round()} successful trip '
                               '${spot.y.round() == 1 ? 'plan' : 'plans'}',
                           style: const TextStyle(
                             color: Color(0xFFFFB46A),

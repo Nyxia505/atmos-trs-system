@@ -2,7 +2,7 @@ name: trip_plan
 description: "Misamis Occidental Tourism App"
 publish_to: 'none'
 
-version: 1.0.5+8
+version: 1.0.6+9
 
 environment:
   sdk: ^3.10.1

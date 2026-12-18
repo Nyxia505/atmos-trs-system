@@ -328,6 +328,42 @@ class LiveLocationTracker extends ChangeNotifier {
     }
   }
 
+  /// Test-only: inject a synthetic GPS fix without Geolocator.
+  @visibleForTesting
+  void debugInjectFix({
+    required double latitude,
+    required double longitude,
+    double accuracy = 10,
+    bool provisional = false,
+  }) {
+    _position = Position(
+      latitude: latitude,
+      longitude: longitude,
+      timestamp: DateTime.now(),
+      accuracy: accuracy,
+      altitude: 0,
+      altitudeAccuracy: 0,
+      heading: 0,
+      headingAccuracy: 0,
+      speed: 0,
+      speedAccuracy: 0,
+    );
+    _provisional = provisional;
+    _error = null;
+    _serviceDisabled = false;
+    _permissionDeniedForever = false;
+    notifyListeners();
+  }
+
+  /// Test-only: clear injected / live position.
+  @visibleForTesting
+  void debugClearFix() {
+    _position = null;
+    _provisional = false;
+    _error = null;
+    notifyListeners();
+  }
+
   /// Meters from [lat]/[lng] to the closest point on [polyline] (lat/lng pairs).
   static double metersToPolyline(
     double lat,

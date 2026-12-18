@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import '../data.dart';
+import 'interest_matching.dart';
 import 'trip_algorithm_models.dart';
 
 /// Content-Based Filtering — cosine similarity between user profile and spots.
@@ -15,13 +16,14 @@ class ContentBasedFiltering {
     'spot': 'Nature',
   };
 
+  /// Keyword hints for registration free-text only (not Suggest eligibility).
   static const _keywordHints = {
-    'beach': ['Beaches'],
-    'island': ['Beaches', 'Nature'],
-    'waterfall': ['Nature', 'Adventure'],
-    'church': ['Culture', 'Historical Places'],
-    'museum': ['Culture', 'Historical Places'],
-    'heritage': ['Historical Places', 'Culture'],
+    'beach': ['Beaches', 'Beach'],
+    'island': ['Beaches', 'Beach'],
+    'waterfall': ['Nature', 'Adventure', 'Falls'],
+    'church': ['Culture', 'Historical Places', 'Historical'],
+    'museum': ['Culture', 'Historical Places', 'Historical'],
+    'heritage': ['Historical Places', 'Culture', 'Historical'],
     'festival': ['Festivals'],
     'market': ['Shopping', 'Food'],
     'mall': ['Shopping'],
@@ -42,27 +44,60 @@ class ContentBasedFiltering {
     return matched;
   }
 
+  /// Interest tags for a spot from category/type (+ approved family labels).
+  /// Does not use destination name alone for eligibility.
   static Set<String> spotInterests(TouristSpot spot) {
     final matched = <String>{};
     final mapped = _typeToInterest[spot.type];
     if (mapped != null) matched.add(mapped);
-    if (spot.type == 'Culture') matched.add('Historical Places');
-    final category = spot.category.trim().toLowerCase();
-    if (category.contains('beach')) matched.addAll(['Beaches', 'Nature']);
-    if (category.contains('mountain') || category.contains('falls')) {
-      matched.addAll(['Nature', 'Adventure']);
+    if (spot.type == 'Culture') {
+      matched.addAll(['Historical Places', 'Historical', 'Culture']);
     }
-    if (category.contains('church') || category.contains('heritage')) {
-      matched.addAll(['Culture', 'Historical Places']);
+
+    final category = spot.category.trim();
+    if (category.isNotEmpty) {
+      matched.add(category);
+      final fam = InterestMatching.familyForToken(category);
+      switch (fam) {
+        case 'beach':
+          matched.addAll(['Beaches', 'Beach', 'Swimming', 'Resort']);
+        case 'nature':
+          matched.addAll(['Nature', 'Mountain', 'Falls']);
+        case 'adventure':
+          matched.addAll(['Adventure', 'Nature']);
+        case 'heritage':
+          matched.addAll(['Culture', 'Historical Places', 'Historical']);
+        case 'food':
+          matched.add('Food');
+        case 'festivals':
+          matched.add('Festivals');
+        case 'shopping':
+          matched.add('Shopping');
+        case 'nightlife':
+          matched.add('Nightlife');
+      }
     }
-    if (category.contains('park') || category.contains('garden')) {
-      matched.add('Nature');
-    }
-    final blob =
-        '${spot.name} ${spot.description} ${spot.location} ${spot.category}'
-            .toLowerCase();
-    for (final e in _keywordHints.entries) {
-      if (blob.contains(e.key)) matched.addAll(e.value);
+
+    // Family dual-map for Mountain/Falls without scanning the spot name.
+    for (final fam in InterestMatching.spotFamilies(spot)) {
+      switch (fam) {
+        case 'beach':
+          matched.addAll(['Beaches', 'Beach']);
+        case 'nature':
+          matched.add('Nature');
+        case 'adventure':
+          matched.add('Adventure');
+        case 'heritage':
+          matched.addAll(['Culture', 'Historical Places', 'Historical']);
+        case 'food':
+          matched.add('Food');
+        case 'festivals':
+          matched.add('Festivals');
+        case 'shopping':
+          matched.add('Shopping');
+        case 'nightlife':
+          matched.add('Nightlife');
+      }
     }
     return matched;
   }
@@ -122,12 +157,13 @@ class ContentBasedFiltering {
     final ranked = <({double sim, TouristSpot spot})>[];
 
     for (final spot in spots) {
-      final sim = _cosine(userVec, _spotVector(spot));
-      if (selectedInterests.isNotEmpty) {
-        if (spotInterests(spot).intersection(selectedInterests).isEmpty) {
-          continue;
-        }
+      // Strict gate: category/type (+ approved related map) must match.
+      // Popularity/similarity cannot admit an unrelated spot.
+      if (selectedInterests.isNotEmpty &&
+          !InterestMatching.matches(spot, selectedInterests)) {
+        continue;
       }
+      final sim = _cosine(userVec, _spotVector(spot));
       if (sim >= minSimilarity || selectedInterests.isEmpty) {
         ranked.add((sim: sim, spot: spot));
       }

@@ -19,6 +19,10 @@ class TouristSpotsScreen extends StatefulWidget {
 
 class _TouristSpotsScreenState extends State<TouristSpotsScreen> {
   bool _loading = false;
+  final TextEditingController _searchController = TextEditingController();
+  String _searchQuery = '';
+
+  bool get _isSearching => _searchQuery.trim().isNotEmpty;
 
   @override
   void initState() {
@@ -30,6 +34,7 @@ class _TouristSpotsScreenState extends State<TouristSpotsScreen> {
   @override
   void dispose() {
     tourismCatalogRevision.removeListener(_onCatalogRevision);
+    _searchController.dispose();
     super.dispose();
   }
 
@@ -76,9 +81,26 @@ class _TouristSpotsScreenState extends State<TouristSpotsScreen> {
     return byName.values.toList()..sort((a, b) => a.name.compareTo(b.name));
   }
 
+  bool _spotMatchesSearch(TouristSpot spot) {
+    final q = _searchQuery.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    bool hit(String text) => text.toLowerCase().contains(q);
+    return hit(spot.name) ||
+        hit(spot.displayName) ||
+        hit(spot.category) ||
+        hit(spot.type) ||
+        hit(spot.location);
+  }
+
+  List<TouristSpot> _filteredSpots() {
+    final all = _dedupedSpots();
+    if (!_isSearching) return all;
+    return [for (final s in all) if (_spotMatchesSearch(s)) s];
+  }
+
   @override
   Widget build(BuildContext context) {
-    final filtered = _dedupedSpots();
+    final filtered = _filteredSpots();
 
     return Scaffold(
       backgroundColor: AppColors.planPageBg,
@@ -104,6 +126,19 @@ class _TouristSpotsScreenState extends State<TouristSpotsScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                child: TourismPlanUi.searchField(
+                  controller: _searchController,
+                  hint: 'Search by name or category...',
+                  onChanged: (value) => setState(() => _searchQuery = value),
+                  showClear: _isSearching,
+                  onClear: () {
+                    _searchController.clear();
+                    setState(() => _searchQuery = '');
+                  },
+                ),
+              ),
               Expanded(
                 child: _loading && filtered.isEmpty
                     ? const Center(
@@ -114,9 +149,13 @@ class _TouristSpotsScreenState extends State<TouristSpotsScreen> {
                         ),
                       )
                     : filtered.isEmpty
-                        ? const TourismEmptyState(
-                            icon: Icons.place_outlined,
-                            message: 'No tourist spots yet.',
+                        ? TourismEmptyState(
+                            icon: _isSearching
+                                ? Icons.search_off_rounded
+                                : Icons.place_outlined,
+                            message: _isSearching
+                                ? 'No destinations match "${_searchQuery.trim()}".'
+                                : 'No tourist spots yet.',
                           )
                         : ListView.builder(
                             padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),

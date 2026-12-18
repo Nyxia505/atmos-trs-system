@@ -186,12 +186,14 @@ class RoadTravelService {
     if (!_nearlySame(poly.first, from)) poly.insert(0, from);
     if (!_nearlySame(poly.last, to)) poly.add(to);
 
-    final minutes = _minutesForMode(
+    final distanceKm = meters / 1000.0;
+    final minutes = minutesForTransportMode(
       drivingSeconds: seconds,
+      distanceKm: distanceKm,
       mode: mode,
     );
     return RoadLegResult(
-      distanceKm: meters / 1000.0,
+      distanceKm: distanceKm,
       durationMinutes: minutes,
       distanceMeters: meters,
       durationSeconds: seconds,
@@ -234,27 +236,49 @@ class RoadTravelService {
     return Future.wait(futures);
   }
 
-  /// Driving-profile seconds → mode-aware minutes.
-  /// Providers return free-flow **driving** time (not live traffic).
-  static int _minutesForMode({
+  /// Convert free-flow **driving** duration from the routing stack into
+  /// door-to-door itinerary minutes for the tourist's transport mode.
+  ///
+  /// Providers (ORS/OSRM/Google) return car free-flow time — not live traffic
+  /// and not motorcycle / public-transport schedules. This applies
+  /// distance-aware adjustments for Misamis Occidental provincial hops:
+  /// - Car: slight real-world buffer over free-flow
+  /// - Motorcycle: faster on short/medium local roads
+  /// - Public Transport: slower cruise + wait/boarding overhead by distance
+  static int minutesForTransportMode({
     required double drivingSeconds,
+    required double distanceKm,
     required String mode,
   }) {
-    var seconds = drivingSeconds;
-    switch (mode) {
-      case 'Motorcycle':
-        // Same road geometry; typically a bit quicker on provincial roads.
-        seconds *= 0.9;
-        break;
-      case 'Public Transport':
-        // Same roads + transfers / waiting.
-        seconds = seconds * 1.35 + 12 * 60;
-        break;
-      case 'Car':
-      default:
-        break;
+    final driveMin = drivingSeconds < 0 ? 0.0 : drivingSeconds / 60.0;
+    final km = distanceKm.isNaN ? 0.0 : distanceKm.clamp(0.0, 500.0);
+    final key = mode.trim().toLowerCase();
+
+    double minutes;
+    int minHop;
+    if (key.contains('motor')) {
+      // Quicker weaving on short provincial hops; gain shrinks on longer runs.
+      final factor = km <= 8 ? 0.82 : (km <= 25 ? 0.88 : 0.92);
+      minutes = driveMin * factor + (km <= 3 ? 2.0 : 1.0);
+      minHop = 3;
+    } else if (key.contains('public')) {
+      // Jeepney/bus: slower average speed + waiting that scales with trip length.
+      final factor = km <= 5 ? 1.55 : (km <= 20 ? 1.45 : 1.35);
+      final wait = km <= 5 ? 10.0 : (km <= 20 ? 12.0 : 15.0);
+      minutes = driveMin * factor + wait;
+      minHop = 8;
+    } else {
+      // Car (default): free-flow underestimates parking / local access a bit.
+      final factor = km <= 5 ? 1.12 : (km <= 20 ? 1.08 : 1.05);
+      minutes = driveMin * factor + (km <= 2 ? 2.0 : 1.0);
+      minHop = 4;
     }
-    return (seconds / 60).round().clamp(1, 24 * 60);
+
+    if (minutes < minHop && driveMin > 0) {
+      minutes = minHop.toDouble();
+    }
+    if (driveMin <= 0 && km <= 0) return 0;
+    return minutes.round().clamp(minHop, 24 * 60);
   }
 
   static bool _valid(double? lat, double? lng) {

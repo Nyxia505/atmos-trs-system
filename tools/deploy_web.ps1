@@ -44,16 +44,20 @@ try {
 
   $bootstrapPath = Join-Path $WebDir 'flutter_bootstrap.js'
   $bootstrap = [IO.File]::ReadAllText($bootstrapPath)
+  # Flutter may emit JSON buildConfig and/or loader options with mainJsPath.
   $bootstrap = [regex]::Replace(
     $bootstrap,
-    '"mainJsPath":"main\.dart\.js(\?v=[^"]*)?"',
+    '"mainJsPath"\s*:\s*"main\.dart\.js(\?v=[^"]*)?"',
     ('"mainJsPath":"main.dart.js?v=' + $stamp + '"')
   )
   [IO.File]::WriteAllText($bootstrapPath, $bootstrap)
 
+  # Re-read index after write in case earlier replace used a stale check.
+  $index = [IO.File]::ReadAllText($indexPath)
+  $bootstrap = [IO.File]::ReadAllText($bootstrapPath)
   if (-not $index.Contains("flutter_bootstrap.js?v=$stamp") -or
       -not $bootstrap.Contains("main.dart.js?v=$stamp")) {
-    throw 'Cache-bust stamp not applied (index.html / flutter_bootstrap.js format changed?)'
+    throw "Cache-bust stamp not applied (index.html / flutter_bootstrap.js format changed?). stamp=$stamp"
   }
   Write-Host "Cache-bust stamp: $stamp"
 

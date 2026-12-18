@@ -52,9 +52,17 @@ class _NearbyStaysSectionState extends State<NearbyStaysSection> {
   }
 
   Future<List<NearbyStay>> _load() {
+    final day = widget.wizard.daySpotAssignments.length > widget.dayIndex
+        ? widget.wizard.daySpotAssignments[widget.dayIndex]
+        : const <TouristSpot>[];
+    final exclude = <String>{
+      for (final s in day)
+        if (s.type != 'hotel') ...[s.name, s.displayName],
+    };
     return NearbyStayFinder.instance.near(
       widget.lastSpot,
       limit: _fullLimit,
+      excludeNames: exclude,
     );
   }
 
@@ -225,10 +233,21 @@ class _NearbyStaysSectionState extends State<NearbyStaysSection> {
                       accent: widget.accent,
                       from: widget.lastSpot,
                       selected: chosen != null && stay.id == chosen.id,
+                      overnightConfirmed: chosen != null &&
+                          stay.id == chosen.id &&
+                          wizard.overnightStartConfirmedFor(widget.dayIndex),
+                      nextDayNumber: widget.dayIndex + 2,
                       onChoose: () =>
                           wizard.chooseStayForDay(widget.dayIndex, stay),
                       onClear: chosen != null && stay.id == chosen.id
                           ? () => wizard.clearChosenStayForDay(widget.dayIndex)
+                          : null,
+                      onConfirmOvernightStart: chosen != null &&
+                              stay.id == chosen.id
+                          ? (confirmed) => wizard.confirmOvernightAsNextDayStart(
+                                widget.dayIndex,
+                                confirmed: confirmed,
+                              )
                           : null,
                     ),
                   if (canExpand)
@@ -257,16 +276,22 @@ class _StayCard extends StatelessWidget {
   final Color accent;
   final TouristSpot from;
   final bool selected;
+  final bool overnightConfirmed;
+  final int nextDayNumber;
   final VoidCallback? onChoose;
   final VoidCallback? onClear;
+  final ValueChanged<bool>? onConfirmOvernightStart;
 
   const _StayCard({
     required this.stay,
     required this.accent,
     required this.from,
     this.selected = false,
+    this.overnightConfirmed = false,
+    this.nextDayNumber = 2,
     this.onChoose,
     this.onClear,
+    this.onConfirmOvernightStart,
   });
 
   @override
@@ -375,6 +400,17 @@ class _StayCard extends StatelessWidget {
                         TextButton(
                           onPressed: onChoose,
                           child: const Text('Choose'),
+                        ),
+                      if (selected && onConfirmOvernightStart != null)
+                        TextButton(
+                          onPressed: () => onConfirmOvernightStart!(
+                            !overnightConfirmed,
+                          ),
+                          child: Text(
+                            overnightConfirmed
+                                ? 'Starting Day $nextDayNumber here ✓'
+                                : 'Start Day $nextDayNumber from here',
+                          ),
                         ),
                       TextButton(
                         onPressed: () => _details(context),

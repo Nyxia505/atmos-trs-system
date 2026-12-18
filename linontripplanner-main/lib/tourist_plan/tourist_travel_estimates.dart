@@ -11,6 +11,16 @@ import '../trip_route_fare_service.dart';
 /// Max attractions a tourist may put on one trip plan.
 const int kMaxTouristAttractions = 5;
 
+/// Hard cap for sightseeing / check-in blocks in a day plan (minutes).
+const int kMaxVisitMinutesPerSpot = 30;
+
+/// Max visit length when packing / displaying a day plan (always ≤30 min).
+/// Leftover clock is filled by adding suitable destinations, not by stretching
+/// stays past [kMaxVisitMinutesPerSpot].
+int maxVisitMinutesForTransport(String mode) {
+  return kMaxVisitMinutesPerSpot;
+}
+
 /// Display labels for transport modes (tourist-friendly).
 String transportModeLabel(String mode) {
   switch (mode) {
@@ -21,14 +31,32 @@ String transportModeLabel(String mode) {
   }
 }
 
-/// Estimated stay at an attraction (minutes).
+/// Suggested visit duration at an attraction (minutes).
+///
+/// Always ≤ [kMaxVisitMinutesPerSpot]. Lodging (`type == hotel`) uses a short
+/// check-in buffer — overnight stays are not daytime sightseeing blocks.
+/// Note: [TouristSpot.isHotel] also matches Food/Relaxation; do not use it here.
 int estimatedStayMinutes(TouristSpot spot) {
-  if (spot.isHotel) return 180;
-  if (spot.type == 'Nature' || spot.type == 'Adventure') return 150;
-  if (spot.walkingDistanceMinutes != null && spot.walkingDistanceMinutes! > 0) {
-    return math.max(90, spot.walkingDistanceMinutes! * 3);
+  if (spot.type == 'hotel') return kMaxVisitMinutesPerSpot;
+  final int minutes;
+  switch (spot.type) {
+    case 'Food':
+      minutes = 20;
+      break;
+    case 'Culture':
+      minutes = 20;
+      break;
+    case 'Relaxation':
+      minutes = 25;
+      break;
+    case 'Nature':
+    case 'Adventure':
+      minutes = 30;
+      break;
+    default:
+      minutes = 25;
   }
-  return 120;
+  return minutes.clamp(1, kMaxVisitMinutesPerSpot);
 }
 
 /// Soft ranking hint only — **not** for final itinerary distance labels.
@@ -55,25 +83,21 @@ double? spotDistanceKm(TouristSpot a, TouristSpot b) {
   return haversineDistanceKm(lat1, lon1, lat2, lon2) * 1.25;
 }
 
-/// Soft minutes from km when only a road-table km is known (municipal matrix /
-/// reports). Prefer [RoadTravelService] for Trip Planner itinerary labels.
+/// Soft minutes from km when only a road-table / haversine km is known.
+/// Uses the same transport-mode conversion as [RoadTravelService] so matrix
+/// fallbacks stay aligned with routed itinerary legs.
+/// Prefer [RoadTravelService] for Trip Planner itinerary labels when cached.
 int travelMinutesForKm(double km, String mode) {
   if (km <= 0) return 0;
-  double speed;
-  switch (mode) {
-    case 'Motorcycle':
-      speed = 35;
-      break;
-    case 'Public Transport':
-      speed = 22;
-      break;
-    case 'Car':
-    default:
-      speed = 40;
-  }
-  var minutes = ((km / speed) * 60).round();
-  if (mode == 'Public Transport') minutes += 12;
-  return math.max(5, minutes);
+  // Provincial free-flow car baseline used only to synthesize driving seconds
+  // when the routing stack has not returned a duration yet.
+  const carSpeedKmh = 38.0;
+  final drivingSeconds = (km / carSpeedKmh) * 3600.0;
+  return RoadTravelService.minutesForTransportMode(
+    drivingSeconds: drivingSeconds,
+    distanceKm: km,
+    mode: mode,
+  );
 }
 
 /// Fuel / private vehicle cost per km (PHP).

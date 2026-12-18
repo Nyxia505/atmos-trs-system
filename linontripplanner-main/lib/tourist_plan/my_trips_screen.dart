@@ -10,12 +10,44 @@ import '../widgets/tourism_plan_ui.dart';
 import 'tourist_trip_planner_screen.dart';
 import 'tourist_travel_estimates.dart';
 
-void _openTripPlanner(BuildContext context) {
+void _openTripPlanner(BuildContext context, {SavedTripPlan? trip}) {
   Navigator.of(context).push(
     MaterialPageRoute<void>(
-      builder: (_) => const TouristTripPlannerScreen(),
+      builder: (_) => TouristTripPlannerScreen(initialTrip: trip),
     ),
   );
+}
+
+Future<void> _confirmDeleteTrip(
+  BuildContext context,
+  SavedTripPlan trip,
+) async {
+  final label = '${trip.startName} to ${trip.endName}'.trim();
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Delete trip?'),
+      content: Text(
+        label.isEmpty
+            ? 'This removes the saved plan permanently.'
+            : 'Delete “$label”? This cannot be undone.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, false),
+          child: const Text('Cancel'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, true),
+          style: TextButton.styleFrom(foregroundColor: Colors.redAccent),
+          child: const Text('Delete'),
+        ),
+      ],
+    ),
+  );
+  if (ok == true) {
+    await SavedTripStore.instance.remove(trip.id);
+  }
 }
 
 /// Bottom-nav Trips tab — finished Plan my trip results.
@@ -141,9 +173,7 @@ class _MyTripsScreenState extends State<MyTripsScreen> {
                             ),
                           );
                         },
-                        onDelete: () async {
-                          await SavedTripStore.instance.remove(trip.id);
-                        },
+                        onDelete: () => _confirmDeleteTrip(context, trip),
                       );
                     },
                   ),
@@ -236,7 +266,7 @@ class _TripCard extends StatelessWidget {
               ),
               IconButton(
                 tooltip: 'Edit in planner',
-                onPressed: () => _openTripPlanner(context),
+                onPressed: () => _openTripPlanner(context, trip: trip),
                 icon: const Icon(Icons.edit_outlined, color: AppColors.primary),
               ),
               IconButton(

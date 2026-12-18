@@ -24,11 +24,11 @@ void main() {
   test('first visit starts at day start (8am), not late afternoon', () {
     final spots = [
       _spot(
-        name: 'Asenso Ozamiz Wellness Park – Ozamiz City',
+        name: 'Asenso Ozamiz Wellness Park - Ozamiz City',
         description: 'A park in Ozamiz. Rating 4.9. Open daily.',
         type: 'Relaxation',
       ),
-      _spot(name: 'Cotta Fort & Shrine – Ozamiz City', type: 'Culture'),
+      _spot(name: 'Cotta Fort & Shrine - Ozamiz City', type: 'Culture'),
     ];
     final blocks = buildDayTimeline(
       spots: spots,
@@ -47,7 +47,7 @@ void main() {
 
   test('false-positive hour parse must not treat ratings/dashes as 5pm open', () {
     final tricky = [
-      'Asenso Ozamiz Wellness Park – Ozamiz City',
+      'Asenso Ozamiz Wellness Park - Ozamiz City',
       'Rated 4.5 - 5.0 by visitors',
       'Entrance fee 20-50 pesos',
       'Coordinates 8.14-123.85',

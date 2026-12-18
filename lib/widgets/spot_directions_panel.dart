@@ -279,10 +279,10 @@ class SpotDirectionsPanelState extends State<SpotDirectionsPanel> {
     });
   }
 
-  void _onRouteUpdate(TripRouteUpdate update) {
+  void _onRouteUpdate(TripRouteDirectionsStatus update) {
     if (!mounted) return;
     if (update.loading) return;
-    final failed = update.failed && update.distanceKm == null && _routeKm == null;
+    final failed = update.failed && update.routeKm == null && _routeKm == null;
     final error = failed
         ? (update.errorMessage == null || update.errorMessage!.trim().isEmpty
             ? _unableToLoad
@@ -290,17 +290,17 @@ class SpotDirectionsPanelState extends State<SpotDirectionsPanel> {
         : null;
     if (_routeLoading == false &&
         _routeFailed == failed &&
-        _routeKm == (update.distanceKm ?? _routeKm) &&
-        _routeMinutes == (update.durationMinutes ?? _routeMinutes) &&
+        _routeKm == (update.routeKm ?? _routeKm) &&
+        _routeMinutes == (update.routeMinutes ?? _routeMinutes) &&
         _routeError == error) {
       return;
     }
     setState(() {
       _routeLoading = false;
       _routeFailed = failed;
-      if (update.distanceKm != null) _routeKm = update.distanceKm;
-      if (update.durationMinutes != null) {
-        _routeMinutes = update.durationMinutes;
+      if (update.routeKm != null) _routeKm = update.routeKm;
+      if (update.routeMinutes != null) {
+        _routeMinutes = update.routeMinutes;
       }
       _routeError = error;
     });
@@ -421,7 +421,7 @@ class SpotDirectionsPanelState extends State<SpotDirectionsPanel> {
                       child: TripRouteMapView(
                       key: _mapKey,
                       compact: true,
-                      interactive: true,
+                      enableLiveLocation: true,
                       start: origin == null
                           ? tripMunicipalityFor(
                               name: dest.municipality,
@@ -459,8 +459,7 @@ class SpotDirectionsPanelState extends State<SpotDirectionsPanel> {
                       showTouristSpots: true,
                       showBusStops: false,
                       showBusTerminals: false,
-                      travelMode: _travelMode,
-                      onRouteUpdate: _onRouteUpdate,
+                      onDirectionsStatus: _onRouteUpdate,
                     ),
                     ),
                   ),

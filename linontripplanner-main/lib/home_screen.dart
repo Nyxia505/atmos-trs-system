@@ -74,29 +74,18 @@ class _HomeScreenState extends State<HomeScreen> {
 
   bool get _isSearching => _searchQuery.trim().isNotEmpty;
 
-  /// Featured Spots — OPTACA admin catalog only (never swap to algo mid-session).
+  /// Featured Spots — OPTACA admin catalog only (no auto top-rated fill).
   List<TouristSpot> get _featuredTouristSpots {
-    if (hasCuratedFeaturedSpots) {
-      final out = <TouristSpot>[];
-      final seen = <String>{};
-      for (final f in recommendedFeaturedForBanner) {
-        final live = _authoritativeNamed(f.name) ?? touristSpotFromFeatured(f);
-        final key = normalizeTourismNameKey(live.name);
-        if (key.isEmpty || !seen.add(key)) continue;
-        out.add(live);
-      }
-      return out;
+    if (!hasCuratedFeaturedSpots) return const <TouristSpot>[];
+    final out = <TouristSpot>[];
+    final seen = <String>{};
+    for (final f in recommendedFeaturedForBanner) {
+      final live = _authoritativeNamed(f.name) ?? touristSpotFromFeatured(f);
+      final key = normalizeTourismNameKey(live.name);
+      if (key.isEmpty || !seen.add(key)) continue;
+      out.add(live);
     }
-    // Only when OPTACA has never curated Featured Destinations.
-    final ranked =
-        HomePersonalizationService.instance.featuredRanked(limit: 8);
-    if (ranked.isNotEmpty) {
-      return [
-        for (final e in ranked) ?liveAuthoritativeTouristSpot(e.spot),
-      ];
-    }
-    return List<TouristSpot>.from(authoritativeHomeTouristSpots())
-      ..sort((a, b) => b.rating.compareTo(a.rating));
+    return out;
   }
 
   bool get _showFeaturedSection =>
@@ -145,6 +134,8 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _spotMatchesSearch(TouristSpot spot) {
     return _textMatchesSearch(spot.name) ||
         _textMatchesSearch(spot.displayName) ||
+        _textMatchesSearch(spot.category) ||
+        _textMatchesSearch(spot.type) ||
         _textMatchesSearch(spot.location);
   }
 

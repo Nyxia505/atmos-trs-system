@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../data.dart';
@@ -8,10 +10,11 @@ import '../widgets/municipality_image.dart';
 import 'day_timeline_schedule.dart';
 import 'nearby_stays_section.dart';
 import 'tourist_travel_estimates.dart';
+import 'trip_schedule_notifier.dart';
 import 'trip_wizard_controller.dart';
 
 /// Step 2 - day-by-day itinerary builder.
-class TripItineraryStep extends StatelessWidget {
+class TripItineraryStep extends StatefulWidget {
   final TripWizardController wizard;
   final Color accent;
 
@@ -20,6 +23,187 @@ class TripItineraryStep extends StatelessWidget {
     required this.wizard,
     required this.accent,
   });
+
+  @override
+  State<TripItineraryStep> createState() => _TripItineraryStepState();
+}
+
+class _TripItineraryStepState extends State<TripItineraryStep> {
+  TripWizardController get wizard => widget.wizard;
+  Color get accent => widget.accent;
+  bool _overstayOpen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final n = TripScheduleNotifier.instance;
+    n.onInAppAlert = _onScheduleAlert;
+    n.onOverstayConfirm = _onOverstay;
+    wizard.attachLiveLocationOrigin();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _syncScheduleWatch();
+      unawaited(wizard.beginAllDaysTravel());
+    });
+    wizard.addListener(_syncScheduleWatch);
+  }
+
+  @override
+  void dispose() {
+    wizard.removeListener(_syncScheduleWatch);
+    wizard.detachLiveLocationOrigin();
+    final n = TripScheduleNotifier.instance;
+    if (n.onInAppAlert == _onScheduleAlert) n.onInAppAlert = null;
+    if (n.onOverstayConfirm == _onOverstay) n.onOverstayConfirm = null;
+    n.stopWatching();
+    super.dispose();
+  }
+
+  void _syncScheduleWatch() {
+    if (!mounted) return;
+    final arrival = wizard.arrivalDate;
+    if (arrival == null || wizard.step == TripWizardStep.tripInfo) {
+      TripScheduleNotifier.instance.stopWatching();
+      return;
+    }
+    final liveDay = wizard.activeTravelDayIndex;
+    final liveActive = liveDay >= 0;
+    final onReview = wizard.step == TripWizardStep.review;
+    final today = DateTime.now();
+    final days = wizard.tripDays < 1 ? 1 : wizard.tripDays;
+
+    // Prefer active travel day; else first day whose schedule exceeds 5:00 PM;
+    // else calendar "today" within the trip; else day 0.
+    var dayIndex = liveActive ? liveDay : 0;
+    if (!liveActive) {
+      var foundLate = false;
+      for (var i = 0; i < days; i++) {
+        if (wizard.shouldPromptDayEndOvertime(i) ||
+            (wizard.dayEndOvertimeSnapshot(i)?.schedulePastTarget ?? false)) {
+          dayIndex = i;
+          foundLate = true;
+          break;
+        }
+      }
+      if (!foundLate) {
+        for (var i = 0; i < days; i++) {
+          final d = arrival.add(Duration(days: i));
+          if (d.year == today.year &&
+              d.month == today.month &&
+              d.day == today.day) {
+            dayIndex = i;
+            break;
+          }
+        }
+      }
+    }
+    dayIndex = dayIndex.clamp(0, days - 1);
+
+    final snap = wizard.dayEndOvertimeSnapshot(dayIndex);
+    final timeline = wizard.dayTimeline(dayIndex);
+    // Never fall back to total stop count — that falsely triggers overtime
+    // after 5:00 PM when the plan already finished on time (e.g. 4:28 PM).
+    final remaining = snap?.remainingDestinations ?? 0;
+    final userDismissed =
+        wizard.dayEndOvertimeContinueDays.contains(dayIndex) ||
+            wizard.dayEndOvertimeEndedDays.contains(dayIndex);
+
+    // One path only: the notifier's immediate tick shows the overtime dialog.
+    // (A separate post-frame prompt used to race it and open two dialogs.)
+    TripScheduleNotifier.instance.startWatching(
+      dayIndex: dayIndex,
+      timeline: timeline,
+      dayDate: arrival.add(Duration(days: dayIndex)),
+      dayEndMinutes: wizard.dayEndMinutesFor(dayIndex),
+      remainingDestinations: remaining,
+      // Only suppress after the tourist already chose Continue / End.
+      suppressDayEndOvertime: userDismissed,
+      enableVisitAlerts: liveActive || onReview,
+    );
+  }
+
+  void _onScheduleAlert(TripScheduleAlert alert) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('${alert.title}: ${alert.body}'),
+        backgroundColor: accent,
+        duration: const Duration(seconds: 5),
+      ),
+    );
+  }
+
+  Future<void> _onOverstay(TripScheduleAlert alert) async {
+    if (!mounted || _overstayOpen) return;
+    _overstayOpen = true;
+    try {
+      if (alert.kind == TripScheduleAlertKind.dayEndOvertime) {
+        TripScheduleNotifier.instance.markDayEndOvertimeFired(alert.dayIndex);
+        final snap = wizard.dayEndOvertimeSnapshot(alert.dayIndex);
+        final choice = await showDialog<bool>(
+          context: context,
+          barrierDismissible: false,
+          builder: (ctx) => _DayEndOvertimeDialog(
+            accent: accent,
+            body: alert.body,
+            snapshot: snap,
+          ),
+        );
+        if (!mounted) return;
+        if (choice == true) {
+          wizard.continueTripPastDayEnd(alert.dayIndex);
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Continuing trip — remaining destinations kept and times updated.',
+              ),
+            ),
+          );
+        } else if (choice == false) {
+          wizard.endTripPastDayEnd(alert.dayIndex);
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Trip ended — completed stops kept; remaining marked skipped.',
+              ),
+            ),
+          );
+        }
+        return;
+      }
+
+      final choice = await showDialog<bool>(
+        context: context,
+        barrierDismissible: true,
+        builder: (ctx) => _OverstayConfirmDialog(
+          accent: accent,
+          spotName: alert.spotName,
+          body: alert.body,
+        ),
+      );
+      if (!mounted) return;
+      if (choice == true) {
+        // Live continue: do not trim remaining stops to force 5:00 PM.
+        wizard.recalculateDayFromNow(
+          alert.dayIndex,
+          enforceDayEndDeadline: false,
+        );
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Remaining itinerary recalculated from now.'),
+          ),
+        );
+      } else if (choice == false) {
+        wizard.pauseDayForReview(alert.dayIndex);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Trip paused — review or adjust upcoming stops.'),
+          ),
+        );
+      }
+    } finally {
+      _overstayOpen = false;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -79,6 +263,31 @@ class TripItineraryStep extends StatelessWidget {
                     },
                   ),
                 ],
+                if (wizard.liveScheduleNotice != null) ...[
+                  const SizedBox(height: 6),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          wizard.liveScheduleNotice!,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            height: 1.35,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.deepOrange.shade800,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: 'Dismiss',
+                        onPressed: wizard.clearLiveScheduleNotice,
+                        icon: const Icon(Icons.close, size: 18),
+                      ),
+                    ],
+                  ),
+                ],
                 if (wizard.algorithmInsight != null) ...[
                   const SizedBox(height: 6),
                   Text(
@@ -122,7 +331,7 @@ class TripItineraryStep extends StatelessWidget {
                                       n == 0
                                           ? 'No spots to suggest.'
                                           : stays == 0
-                                              ? 'Suggested $n most-visited spots along your route.'
+                                              ? 'Suggested $n spots along your route.'
                                               : 'Suggested $n spots. Closest stays kept where you had not chosen yet.',
                                     ),
                                     backgroundColor: accent,
@@ -131,7 +340,7 @@ class TripItineraryStep extends StatelessWidget {
                               }
                             },
                       icon: const Icon(Icons.auto_awesome, size: 18),
-                      label: const Text('Suggest most visited'),
+                      label: const Text('Suggest plan'),
                     ),
                     TextButton(
                       onPressed: wizard.loadingDayPlan
@@ -199,6 +408,7 @@ class _DaySection extends StatelessWidget {
     final route = wizard.dayRouteEstimate(dayIndex);
     final starts = wizard.suggestedStartMinutesForDay(dayIndex);
     final timeline = wizard.dayTimeline(dayIndex);
+    final startLine = _dayStartLine();
 
     return Container(
       decoration: BoxDecoration(
@@ -248,23 +458,108 @@ class _DaySection extends StatelessWidget {
                     foregroundColor: accent,
                   ),
                   onPressed: () => _pickDayStart(context),
-                  child: Text(
-                    _dayClockLabel(),
-                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  child: const Text(
+                    'Edit times',
+                    style: TextStyle(fontWeight: FontWeight.w800),
                   ),
                 ),
               ],
             ),
           ),
-          if (wizard.dayStartLabel(dayIndex).isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: 0.06),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: accent.withValues(alpha: 0.18)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Start ${_fmtClock(wizard.dayStartMinutesFor(dayIndex))}'
+                    '  ·  '
+                    'End ${_fmtClock(_dayEndMinutes() ?? wizard.dayEndMinutesFor(dayIndex))}'
+                    '  ·  '
+                    'Target ${_fmtClock(wizard.dayEndMinutesFor(dayIndex))}',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: accent,
+                    ),
+                  ),
+                  if (startLine.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      startLine,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textGrey.withValues(alpha: 0.95),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          // Live GPS refresh / end-tracking controls are hidden; tracking
+          // still runs via beginDayTravel / auto-begin.
+          if (wizard.isDayTravelBegun(dayIndex) &&
+              wizard.activeTravelDayIndex != dayIndex)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text(
+                  'Day ${dayIndex + 1} started',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: accent,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+            )
+          else if (!wizard.isDayTravelBegun(dayIndex))
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+              child: TextButton.icon(
+                onPressed: () async {
+                  await wizard.beginDayTravel(dayIndex);
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        'Day ${dayIndex + 1} started from '
+                        '${wizard.dayStartLabel(dayIndex).isEmpty ? 'your location' : wizard.dayStartLabel(dayIndex)}.',
+                      ),
+                    ),
+                  );
+                },
+                icon: Icon(Icons.play_arrow_rounded, size: 18, color: accent),
+                label: Text(
+                  'Begin day ${dayIndex + 1}',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: accent,
+                  ),
+                ),
+              ),
+            ),
+          if (wizard.routeDeviationActive &&
+              wizard.activeTravelDayIndex == dayIndex)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
               child: Text(
-                'From ${wizard.dayStartLabel(dayIndex)}',
+                'Off planned route — distances and arrival times use your live GPS.',
                 style: TextStyle(
                   fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.textGrey.withValues(alpha: 0.95),
+                  fontWeight: FontWeight.w700,
+                  color: Colors.deepOrange.shade800,
                 ),
               ),
             ),
@@ -298,33 +593,34 @@ class _DaySection extends StatelessWidget {
                 ),
               ),
             ),
-          if (_dayRunsLate())
+          if (wizard.dayEndOvertimeEndedDays.contains(dayIndex) &&
+              (wizard.skippedSpotsByDay[dayIndex]?.isNotEmpty ?? false))
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
               child: Text(
-                'This day runs past 6:00 PM. Start earlier or move a stop to the next day.',
+                'Trip ended for this day. Skipped: '
+                '${wizard.skippedSpotsByDay[dayIndex]!.join(', ')}.',
                 style: TextStyle(
                   fontSize: 12,
                   height: 1.3,
                   fontWeight: FontWeight.w600,
-                  color: Colors.orange.shade900,
+                  color: AppColors.textGrey.withValues(alpha: 0.95),
                 ),
               ),
             )
-          else if (spots.length >= TripWizardController.absoluteMaxSpotsPerDay)
+          else if (_overtimeSnapshot() != null || _dayRunsLate())
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
-              child: Text(
-                'Day full (max ${TripWizardController.absoluteMaxSpotsPerDay}).',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: AppColors.textGrey.withValues(alpha: 0.95),
-                ),
+              child: _DayEndOvertimeInfoCard(
+                accent: accent,
+                snapshot: _overtimeSnapshot() ?? _lateScheduleSnapshot(),
+                continued:
+                    wizard.dayEndOvertimeContinueDays.contains(dayIndex),
               ),
             ),
           if (spots.isEmpty)
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
               child: _EmptyDay(
                 accent: accent,
                 onAdd: () => _openAddSpotSheet(context),
@@ -353,9 +649,15 @@ class _DaySection extends StatelessWidget {
                     break;
                   }
                 }
-                    final fromPrev = i > 0 && i - 1 < route.legs.length
-                        ? route.legs[i - 1]
-                        : null;
+                    // Origin prepended → legs[i] inbound to spots[i].
+                    // Otherwise classic spots-only legs use legs[i-1].
+                    final hasOriginLeg = route.legs.isNotEmpty &&
+                        route.legs.first.from.name.startsWith('From ');
+                    final fromPrev = hasOriginLeg
+                        ? (i < route.legs.length ? route.legs[i] : null)
+                        : (i > 0 && i - 1 < route.legs.length
+                            ? route.legs[i - 1]
+                            : null);
                 return Column(
                   key: ValueKey('day$dayIndex-${spot.name}'),
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -364,8 +666,11 @@ class _DaySection extends StatelessWidget {
                       Padding(
                         padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
                         child: Text(
-                          '${fromPrev.distanceLabel} · ${fromPrev.timeLabel}'
-                          ' · ${transportModeLabel(wizard.transportMode)}',
+                          i == 0
+                              ? 'Travel from start · ${fromPrev.distanceLabel} · ${fromPrev.timeLabel}'
+                                  ' · ${transportModeLabel(wizard.transportMode)}'
+                              : 'Travel · ${fromPrev.distanceLabel} · ${fromPrev.timeLabel}'
+                                  ' · ${transportModeLabel(wizard.transportMode)}',
                           style: TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w700,
@@ -379,7 +684,8 @@ class _DaySection extends StatelessWidget {
                       spot: spot,
                       accent: accent,
                       wizard: wizard,
-                      startMinutes: starts.length > i ? starts[i] : null,
+                      startMinutes: visitBlock?.startMinutes ??
+                          (starts.length > i ? starts[i] : null),
                       endMinutes: visitBlock?.endMinutes,
                       fromPrev: fromPrev,
                       onReorderHandle: (ctx) => ReorderableDragStartListener(
@@ -394,36 +700,160 @@ class _DaySection extends StatelessWidget {
                 );
               },
             ),
-            NearbyStaysSection(
-              lastSpot: spots.last,
-              accent: accent,
-              wizard: wizard,
-              dayIndex: dayIndex,
-              arriveMinutes: () {
-                int? arrive;
-                for (final block in timeline) {
-                  if (block.kind == DayTimelineKind.visit) {
-                    arrive = block.startMinutes;
+            // Overnight only between days — never after the final touring day.
+            if (wizard.needsAccommodation &&
+                dayIndex < wizard.tripDays - 1 &&
+                spots.isNotEmpty)
+              NearbyStaysSection(
+                lastSpot: spots.last,
+                accent: accent,
+                wizard: wizard,
+                dayIndex: dayIndex,
+                arriveMinutes: () {
+                  int? arrive;
+                  for (final block in timeline) {
+                    if (block.kind == DayTimelineKind.visit) {
+                      arrive = block.startMinutes;
+                    }
                   }
-                }
-                return arrive;
-              }(),
+                  return arrive;
+                }(),
+              ),
+          ],
+          ...[
+            for (final pending in wizard.pendingDestinationSuggestions)
+              if (pending.dayIndex == dayIndex)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 2),
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: accent.withValues(alpha: 0.35)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Suggested · ${pending.spot.displayName}',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 13.5,
+                            color: accent,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '${pending.spot.location}'
+                          '${pending.distanceKm == null ? '' : ' · ${pending.distanceKm!.toStringAsFixed(1)} km'}'
+                          '${pending.travelMinutes == null ? '' : ' · ${formatHoursMinutes(pending.travelMinutes!)}'}'
+                          ' · stay ${pending.visitMinutes} min',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton(
+                                onPressed: () =>
+                                    wizard.declinePendingDestination(pending),
+                                child: const Text('Decline'),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: FilledButton(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: accent,
+                                ),
+                                onPressed: () {
+                                  final err =
+                                      wizard.confirmPendingDestination(pending);
+                                  if (err != null && context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(err),
+                                        backgroundColor: Colors.redAccent,
+                                      ),
+                                    );
+                                  }
+                                },
+                                child: const Text('Confirm'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+          ],
+          if (_endArrivalBlock() != null) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 2),
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: accent.withValues(alpha: 0.25)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'End point · ${_endPointLabel()}',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13.5,
+                        color: accent,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    if (_endLeg() != null)
+                      Text(
+                        '${_endLeg()!.distanceLabel} · ${_endLeg()!.timeLabel}'
+                        ' · ${transportModeLabel(wizard.transportMode)}',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: accent.withValues(alpha: 0.9),
+                        ),
+                      ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Arrive ${_fmtClock(_endArrivalBlock()!.endMinutes)}'
+                      '${_endArrivalBlock()!.endMinutes <= wizard.dayEndMinutesFor(dayIndex) ? ' (by ${_fmtClock(wizard.dayEndMinutesFor(dayIndex))})' : ' — after ${_fmtClock(wizard.dayEndMinutesFor(dayIndex))}'}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textDark,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
+          ],
+          if (spots.isNotEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 2, 12, 10),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (spots.length <
-                      TripWizardController.absoluteMaxSpotsPerDay) ...[
-                    _AddNearestButton(
-                      accent: accent,
-                      nearest: wizard.nearestUnvisitedForDay(dayIndex),
-                      km: _nearestKm(),
-                      onPressed: () => _addNearest(context),
-                    ),
-                    const SizedBox(height: 6),
-                  ],
+                  _AddNearestButton(
+                    accent: accent,
+                    nearest: wizard.nearestUnvisitedForDay(dayIndex),
+                    km: _nearestKm(),
+                    onPressed: () => _addNearest(context),
+                  ),
+                  const SizedBox(height: 6),
                   OutlinedButton.icon(
                     onPressed: () => _openAddSpotSheet(context),
                     icon: Icon(Icons.add, color: accent, size: 18),
@@ -452,7 +882,6 @@ class _DaySection extends StatelessWidget {
                 ],
               ),
             ),
-          ],
         ],
       ),
     );
@@ -475,33 +904,127 @@ class _DaySection extends StatelessWidget {
     ),
   );
 
-  String _dayClockLabel() {
-    final start = wizard.dayStartMinutesFor(dayIndex);
-    final end = _dayEndMinutes();
-    if (end == null) return _fmtClock(start);
-    return '${_fmtClock(start)} – ${_fmtClock(end)}';
+  String _dayStartLine() {
+    final label = wizard.dayStartLabel(dayIndex);
+    if (label.isEmpty) return '';
+    final buf = StringBuffer('From $label · ${wizard.dayStartSourceLabel(dayIndex)}');
+    if (wizard.activeTravelDayIndex == dayIndex &&
+        wizard.usingLiveLocationOrigin) {
+      buf.write(' · routing from live GPS');
+    }
+    final err = wizard.liveLocationOriginError;
+    if (err != null && !wizard.usingLiveLocationOrigin) {
+      buf.write(' · $err');
+    }
+    return buf.toString();
   }
 
   int? _dayEndMinutes() {
-    if (spots.isEmpty || startsSafe.length != spots.length) return null;
-    return startsSafe.last + estimatedStayMinutes(spots.last);
+    final blocks = wizard.dayTimeline(dayIndex);
+    if (blocks.isEmpty) return null;
+    return blocks.last.endMinutes;
   }
 
   List<int> get startsSafe => wizard.suggestedStartMinutesForDay(dayIndex);
 
   bool _dayRunsLate() {
     final end = _dayEndMinutes();
-    return end != null && end > TripWizardController.dayEndMinutes;
+    return end != null && end > wizard.dayEndMinutesFor(dayIndex);
+  }
+
+  DayEndOvertimeSnapshot? _overtimeSnapshot() =>
+      wizard.dayEndOvertimeSnapshot(dayIndex);
+
+  /// Fallback card data when the day runs late but the live snapshot is null.
+  DayEndOvertimeSnapshot _lateScheduleSnapshot() {
+    final planned = wizard.dayEndMinutesFor(dayIndex);
+    final end = _dayEndMinutes() ?? planned;
+    final now = DateTime.now();
+    final nowMin = now.hour * 60 + now.minute;
+    final visits = wizard
+        .dayTimeline(dayIndex)
+        .where((b) => b.kind == DayTimelineKind.visit && b.spot != null)
+        .length;
+    return DayEndOvertimeSnapshot(
+      dayIndex: dayIndex,
+      plannedEndMinutes: planned,
+      currentMinutes: nowMin,
+      exceededMinutes: (end - planned).clamp(0, 24 * 60),
+      remainingDestinations: visits,
+      updatedEndingMinutes: end,
+      clockPastTarget: nowMin > planned,
+      schedulePastTarget: end > planned,
+    );
+  }
+
+  TouristLegEstimate? _endLeg() {
+    final legs = wizard.dayRouteEstimate(dayIndex).legs;
+    if (legs.isEmpty) return null;
+    final last = legs.last;
+    if (last.to.name.startsWith('End ·')) return last;
+    return null;
+  }
+
+  DayTimelineBlock? _endArrivalBlock() {
+    final blocks = wizard.dayTimeline(dayIndex);
+    for (var i = blocks.length - 1; i >= 0; i--) {
+      final b = blocks[i];
+      if (b.kind == DayTimelineKind.travel &&
+          b.label.toLowerCase().startsWith('to ')) {
+        return b;
+      }
+    }
+    return null;
+  }
+
+  String _endPointLabel() {
+    final e = wizard.end;
+    if (e == null) return 'destination';
+    return e.shortName.trim().isNotEmpty ? e.shortName.trim() : e.name.trim();
   }
 
   Future<void> _pickDayStart(BuildContext context) async {
-    final current = wizard.dayStartMinutesFor(dayIndex);
-    final picked = await showTimePicker(
+    final choice = await showModalBottomSheet<String>(
       context: context,
-      initialTime: TimeOfDay(hour: current ~/ 60, minute: current % 60),
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: Icon(Icons.play_arrow, color: accent),
+              title: const Text('Starting time'),
+              subtitle: Text(_fmtClock(wizard.dayStartMinutesFor(dayIndex))),
+              onTap: () => Navigator.pop(ctx, 'start'),
+            ),
+            ListTile(
+              leading: Icon(Icons.flag, color: accent),
+              title: const Text('Ending time (arrive at end point)'),
+              subtitle: Text(_fmtClock(wizard.dayEndMinutesFor(dayIndex))),
+              onTap: () => Navigator.pop(ctx, 'end'),
+            ),
+          ],
+        ),
+      ),
     );
-    if (picked == null) return;
-    wizard.setDayStartMinutes(dayIndex, picked.hour * 60 + picked.minute);
+    if (choice == null || !context.mounted) return;
+    if (choice == 'start') {
+      final current = wizard.dayStartMinutesFor(dayIndex);
+      final picked = await showTimePicker(
+        context: context,
+        initialTime: TimeOfDay(hour: current ~/ 60, minute: current % 60),
+      );
+      if (picked == null) return;
+      wizard.setDayStartMinutes(dayIndex, picked.hour * 60 + picked.minute);
+    } else {
+      final current = wizard.dayEndMinutesFor(dayIndex);
+      final picked = await showTimePicker(
+        context: context,
+        initialTime: TimeOfDay(hour: current ~/ 60, minute: current % 60),
+      );
+      if (picked == null) return;
+      wizard.setDayEndMinutes(dayIndex, picked.hour * 60 + picked.minute);
+    }
   }
 
   double? _nearestKm() {
@@ -512,13 +1035,20 @@ class _DaySection extends StatelessWidget {
   void _addNearest(BuildContext context) {
     final err = wizard.addNearestSpotToDay(dayIndex);
     if (err != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(err), backgroundColor: Colors.redAccent),
+      _showAssignSpotResult(context, err);
+    } else if (wizard.lastSpotInsertionPlan != null) {
+      _showAssignSpotResult(
+        context,
+        '${TripWizardController.assignSpotInfoPrefix}'
+        '${wizard.lastSpotInsertionPlan!.summary}.',
       );
     }
   }
 
   Future<void> _openAddSpotSheet(BuildContext context) async {
+    // Open immediately; sheet loads the full start→end corridor itself.
+    // Avoid awaiting route calc here — that notifyListeners + async gap is
+    // fragile on Flutter web after hot restart.
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -767,14 +1297,30 @@ class _ItinerarySpotCard extends StatelessWidget {
                           const SizedBox(height: 4),
                           Text(
                             endMinutes != null
-                                ? 'Arrive ${_fmtClock(startMinutes!)} · Stay ${formatHoursMinutes(stayMins)} · Depart ${_fmtClock(endMinutes!)}'
-                                : 'Arrive ${_fmtClock(startMinutes!)} · Stay ~${formatHoursMinutes(stayMins)}',
+                                ? 'Arrive ${_fmtClock(startMinutes!)}  ·  Visit ${formatHoursMinutes(stayMins)}  ·  Depart ${_fmtClock(endMinutes!)}'
+                                : 'Arrive ${_fmtClock(startMinutes!)}  ·  Visit ~${formatHoursMinutes(stayMins)}',
                             style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w700,
-                              color: accent.withValues(alpha: 0.95),
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                              color: accent.withValues(alpha: 0.98),
                             ),
                           ),
+                          if (fromPrev != null) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              fromPrev!.pending
+                                  ? 'Road travel: routing…'
+                                  : fromPrev!.unreachable
+                                      ? 'Road travel: no route'
+                                      : 'Road travel ${fromPrev!.timeLabel} · ${fromPrev!.distanceLabel}'
+                                          '${fromPrev!.fromRouting ? '' : ' (est.)'}',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.textGrey.withValues(alpha: 0.95),
+                              ),
+                            ),
+                          ],
                         ],
                         const SizedBox(height: 4),
                         Wrap(
@@ -785,17 +1331,11 @@ class _ItinerarySpotCard extends StatelessWidget {
                               Icons.star_rounded,
                               spot.rating.toStringAsFixed(1),
                             ),
-                            _meta(
-                              Icons.schedule,
-                              '~${formatHoursMinutes(stayMins)}',
-                            ),
                             if (spot.visitors > 0)
                               _meta(
                                 Icons.groups_rounded,
                                 '${spot.visitors} visits',
                               ),
-                            if (fromPrev != null)
-                              _meta(Icons.straighten, fromPrev!.distanceLabel),
                             _meta(
                               Icons.directions_transit_filled_outlined,
                               transportModeLabel(wizard.transportMode),
@@ -943,11 +1483,33 @@ class _ItinerarySpotCard extends StatelessWidget {
     if (picked == null) return;
     final err = wizard.moveSpotToDay(spot, picked);
     if (err != null && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(err), backgroundColor: Colors.redAccent),
-      );
+      _showAssignSpotResult(context, err);
     }
   }
+}
+
+void _showAssignSpotResult(BuildContext context, String message) {
+  final overtime = TripWizardController.isAssignSpotSoftWarning(message);
+  final info = TripWizardController.isAssignSpotPlacementInfo(message);
+  var text = message;
+  if (message.startsWith(TripWizardController.assignSpotOvertimePrefix)) {
+    text = message.substring(
+      TripWizardController.assignSpotOvertimePrefix.length,
+    );
+  } else if (message.startsWith(TripWizardController.assignSpotInfoPrefix)) {
+    text = message.substring(TripWizardController.assignSpotInfoPrefix.length);
+  }
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(
+      content: Text(text),
+      backgroundColor: overtime
+          ? Colors.orange.shade800
+          : info
+              ? const Color(0xFF2E7D32)
+              : Colors.redAccent,
+      duration: Duration(seconds: (overtime || info) ? 5 : 4),
+    ),
+  );
 }
 
 class _AddSpotSheet extends StatefulWidget {
@@ -968,11 +1530,37 @@ class _AddSpotSheet extends StatefulWidget {
 class _AddSpotSheetState extends State<_AddSpotSheet> {
   final _search = TextEditingController();
   final _selected = <String>{};
+  bool _loadingRoute = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.wizard.addListener(_onWizardChanged);
+    _ensureRoute();
+  }
 
   @override
   void dispose() {
+    widget.wizard.removeListener(_onWizardChanged);
     _search.dispose();
     super.dispose();
+  }
+
+  void _onWizardChanged() {
+    if (!mounted) return;
+    setState(() {});
+  }
+
+  Future<void> _ensureRoute() async {
+    final needsLoad = widget.wizard.routeSuggestions.isEmpty ||
+        widget.wizard.municipalitiesOnRoute.isEmpty;
+    if (!needsLoad) return;
+    setState(() => _loadingRoute = true);
+    try {
+      await widget.wizard.ensureAlongRouteSuggestions();
+    } finally {
+      if (mounted) setState(() => _loadingRoute = false);
+    }
   }
 
   /// Along-route spots not yet on the itinerary (primary add list).
@@ -983,6 +1571,9 @@ class _AddSpotSheetState extends State<_AddSpotSheet> {
       list = [
         for (final r in list)
           if (r.spot.name.toLowerCase().contains(q) ||
+              r.spot.displayName.toLowerCase().contains(q) ||
+              r.spot.category.toLowerCase().contains(q) ||
+              r.spot.type.toLowerCase().contains(q) ||
               r.spot.location.toLowerCase().contains(q) ||
               (r.municipality?.name.toLowerCase().contains(q) ?? false))
             r,
@@ -1031,6 +1622,17 @@ class _AddSpotSheetState extends State<_AddSpotSheet> {
   Widget build(BuildContext context) {
     final list = _alongRoute;
     final h = MediaQuery.sizeOf(context).height * 0.72;
+    final startLabel =
+        widget.wizard.start?.shortName ?? widget.wizard.start?.name;
+    final endLabel = widget.wizard.end?.shortName ?? widget.wizard.end?.name;
+    final corridorLabel = (startLabel != null &&
+            endLabel != null &&
+            startLabel.trim().isNotEmpty &&
+            endLabel.trim().isNotEmpty)
+        ? '$startLabel → $endLabel · '
+        : '';
+    final routeHint =
+        '${corridorLabel}Within ~${TripWizardController.maxDistanceFromRouteKm.toStringAsFixed(0)} km of the road';
     return SizedBox(
       height: h,
       child: Column(
@@ -1059,7 +1661,7 @@ class _AddSpotSheetState extends State<_AddSpotSheet> {
                   ],
                 ),
                 Text(
-                  'Within ~${TripWizardController.maxDistanceFromRouteKm.toStringAsFixed(0)} km of the road',
+                  routeHint,
                   style: TextStyle(
                     fontSize: 12,
                     color: AppColors.textGrey.withValues(alpha: 0.95),
@@ -1084,7 +1686,9 @@ class _AddSpotSheetState extends State<_AddSpotSheet> {
             ),
           ),
           Expanded(
-            child: list.isEmpty
+            child: _loadingRoute || widget.wizard.loadingRoute
+                ? const Center(child: CircularProgressIndicator())
+                : list.isEmpty
                 ? Center(
                     child: Padding(
                       padding: const EdgeInsets.all(24),
@@ -1186,23 +1790,24 @@ class _AddSpotSheetState extends State<_AddSpotSheet> {
                                   ),
                                 ),
                                 TextButton(
-                                  onPressed: () {
-                                    final n =
-                                        widget.wizard.addSpotsInRouteOrder(
-                                      [s],
-                                      preferredDay: widget.dayIndex,
+                                  onPressed: () async {
+                                    final err = await widget.wizard
+                                        .addCatalogSpotToDayAsync(
+                                      s,
+                                      widget.dayIndex,
                                     );
                                     if (!context.mounted) return;
-                                    if (n == 0) {
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(
-                                        const SnackBar(
-                                          content: Text(
-                                            'Already on itinerary or day is full.',
-                                          ),
-                                          backgroundColor: Colors.redAccent,
-                                        ),
-                                      );
+                                    if (err == null ||
+                                        TripWizardController
+                                            .isAssignSpotPlacementInfo(err)) {
+                                      setState(() {
+                                        _selected.remove(s.name);
+                                      });
+                                      if (err != null) {
+                                        _showAssignSpotResult(context, err);
+                                      }
+                                    } else {
+                                      _showAssignSpotResult(context, err);
                                     }
                                     setState(() {});
                                   },
@@ -1236,16 +1841,39 @@ class _AddSpotSheetState extends State<_AddSpotSheet> {
                       ),
                       onPressed: _selected.isEmpty
                           ? null
-                          : () {
+                          : () async {
                               final spots = [
                                 for (final r in list)
                                   if (_selected.contains(r.spot.name)) r.spot,
                               ];
-                              widget.wizard.addSpotsInRouteOrder(
+                              final results = await widget.wizard
+                                  .addCatalogSpotsToDayAsync(
                                 spots,
-                                preferredDay: widget.dayIndex,
+                                widget.dayIndex,
                               );
+                              if (!context.mounted) return;
+                              String? lastHardErr;
+                              String? lastInfo;
+                              var added = 0;
+                              for (final err in results) {
+                                if (err == null) {
+                                  added++;
+                                } else if (TripWizardController
+                                    .isAssignSpotPlacementInfo(err)) {
+                                  added++;
+                                  lastInfo = err;
+                                } else {
+                                  lastHardErr = err;
+                                }
+                              }
+                              if (added == 0 && lastHardErr != null) {
+                                _showAssignSpotResult(context, lastHardErr);
+                                return;
+                              }
                               Navigator.pop(context);
+                              if (lastInfo != null && context.mounted) {
+                                _showAssignSpotResult(context, lastInfo);
+                              }
                             },
                       child: Text(
                         _selected.isEmpty
@@ -1317,13 +1945,6 @@ class _TripSummaryCard extends StatelessWidget {
             formatFarePhp(wizard.estimatedTotalPhp),
             bold: true,
           ),
-          _row('Budget', formatFarePhp(wizard.budgetPhp.round())),
-          _row(
-            wizard.overBudget ? 'Over budget' : 'Within budget',
-            wizard.overBudget
-                ? formatFarePhp(wizard.estimatedTotalPhp - wizard.budgetPhp.round())
-                : formatFarePhp(wizard.budgetPhp.round() - wizard.estimatedTotalPhp),
-          ),
         ],
       ),
     );
@@ -1383,4 +2004,378 @@ String _fmtClock(int minutes) {
   final h12 = h24 == 0 ? 12 : (h24 > 12 ? h24 - 12 : h24);
   final mm = m.toString().padLeft(2, '0');
   return '$h12:$mm $period';
+}
+
+class _DayEndOvertimeInfoCard extends StatelessWidget {
+  final Color accent;
+  final DayEndOvertimeSnapshot snapshot;
+  final bool continued;
+
+  const _DayEndOvertimeInfoCard({
+    required this.accent,
+    required this.snapshot,
+    required this.continued,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(
+        color: Colors.orange.shade50,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.orange.shade200),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            continued
+                ? 'Continuing past planned ending'
+                : 'Past planned ending target',
+            style: TextStyle(
+              fontWeight: FontWeight.w800,
+              fontSize: 13,
+              color: Colors.orange.shade900,
+            ),
+          ),
+          const SizedBox(height: 6),
+          _line('Planned ending', snapshot.plannedEndingLabel),
+          _line('Current time', snapshot.currentTimeLabel),
+          _line('Time exceeded', snapshot.exceededLabel),
+          _line(
+            'Remaining destinations',
+            '${snapshot.remainingDestinations}',
+          ),
+          _line('Updated estimated ending', snapshot.updatedEndingLabel),
+        ],
+      ),
+    );
+  }
+
+  Widget _line(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: Text(
+        '$label: $value',
+        style: TextStyle(
+          fontSize: 12,
+          height: 1.35,
+          fontWeight: FontWeight.w600,
+          color: AppColors.textDark.withValues(alpha: 0.9),
+        ),
+      ),
+    );
+  }
+}
+
+/// Day-end (5:00 PM target) Continue / End Trip dialog.
+class _DayEndOvertimeDialog extends StatelessWidget {
+  final Color accent;
+  final String body;
+  final DayEndOvertimeSnapshot? snapshot;
+
+  const _DayEndOvertimeDialog({
+    required this.accent,
+    required this.body,
+    this.snapshot,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final maxW = media.size.width < 420 ? media.size.width - 32 : 400.0;
+    final narrow = media.size.width < 360;
+
+    return Dialog(
+      insetPadding: EdgeInsets.symmetric(
+        horizontal: media.size.width < 420 ? 16 : 40,
+        vertical: 24,
+      ),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      backgroundColor: AppColors.planPageBg,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: maxW),
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            narrow ? 16 : 22,
+            20,
+            narrow ? 16 : 22,
+            16,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(
+                      Icons.wb_twilight_rounded,
+                      color: accent,
+                      size: 24,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  const Expanded(
+                    child: Text(
+                      'Scheduled trip time exceeded',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.textDark,
+                        height: 1.25,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Text(
+                body,
+                style: TextStyle(
+                  fontSize: 14,
+                  height: 1.4,
+                  color: AppColors.textGrey.withValues(alpha: 0.98),
+                ),
+              ),
+              if (snapshot != null) ...[
+                const SizedBox(height: 12),
+                _DayEndOvertimeInfoCard(
+                  accent: accent,
+                  snapshot: snapshot!,
+                  continued: false,
+                ),
+              ],
+              const SizedBox(height: 20),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final stack = constraints.maxWidth < 340;
+                  final endBtn = OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: accent,
+                      side: BorderSide(color: accent.withValues(alpha: 0.45)),
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 12,
+                        horizontal: 12,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    onPressed: () => Navigator.pop(context, false),
+                    child: const Text(
+                      'End Trip',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  );
+                  final continueBtn = FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: accent,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 12,
+                        horizontal: 12,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    onPressed: () => Navigator.pop(context, true),
+                    child: const Text(
+                      'Continue Trip',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                  );
+                  if (stack) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        continueBtn,
+                        const SizedBox(height: 8),
+                        endBtn,
+                      ],
+                    );
+                  }
+                  return Row(
+                    children: [
+                      Expanded(child: endBtn),
+                      const SizedBox(width: 10),
+                      Expanded(child: continueBtn),
+                    ],
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Responsive overstay confirm sheet — phone-friendly stacked actions,
+/// wider screens use a side-by-side button row.
+class _OverstayConfirmDialog extends StatelessWidget {
+  final Color accent;
+  final String spotName;
+  final String body;
+
+  const _OverstayConfirmDialog({
+    required this.accent,
+    required this.spotName,
+    required this.body,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final maxW = media.size.width < 420 ? media.size.width - 32 : 400.0;
+    final narrow = media.size.width < 360;
+
+    return Dialog(
+      insetPadding: EdgeInsets.symmetric(
+        horizontal: media.size.width < 420 ? 16 : 40,
+        vertical: 24,
+      ),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      backgroundColor: AppColors.planPageBg,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: maxW),
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(narrow ? 16 : 22, 20, narrow ? 16 : 22, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(Icons.schedule_rounded, color: accent, size: 24),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Scheduled time exceeded',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.textDark,
+                            height: 1.25,
+                          ),
+                        ),
+                        if (spotName.trim().isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            spotName.trim(),
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: accent,
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Text(
+                body,
+                style: TextStyle(
+                  fontSize: 14,
+                  height: 1.4,
+                  color: AppColors.textGrey.withValues(alpha: 0.98),
+                ),
+              ),
+              const SizedBox(height: 20),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final stack = constraints.maxWidth < 340;
+                  final reviewBtn = OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: accent,
+                      side: BorderSide(color: accent.withValues(alpha: 0.45)),
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 12,
+                        horizontal: 12,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    onPressed: () => Navigator.pop(context, false),
+                    child: const Text(
+                      'Review itinerary',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  );
+                  final continueBtn = FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: accent,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 12,
+                        horizontal: 12,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    onPressed: () => Navigator.pop(context, true),
+                    child: const Text(
+                      'Continue trip',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                  );
+                  if (stack) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        continueBtn,
+                        const SizedBox(height: 8),
+                        reviewBtn,
+                      ],
+                    );
+                  }
+                  return Row(
+                    children: [
+                      Expanded(child: reviewBtn),
+                      const SizedBox(width: 10),
+                      Expanded(child: continueBtn),
+                    ],
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

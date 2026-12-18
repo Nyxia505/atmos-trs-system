@@ -45,7 +45,6 @@ class _AdminEventFormPageState extends State<AdminEventFormPage> {
   late DateTime _rangeStart;
   late DateTime _rangeEnd;
   late TimeOfDay _endTime;
-  late bool _allDay;
   late List<String> _galleryUrls;
   final List<Uint8List> _extraBytes = [];
   final List<String> _localTypes = [];
@@ -84,7 +83,6 @@ class _AdminEventFormPageState extends State<AdminEventFormPage> {
       widget.existing?.eventType ?? '',
     );
     _eventType = existing.isNotEmpty ? existing : 'Event';
-    _allDay = widget.existing == null ? true : widget.existing!.allDay;
     _galleryUrls = [
       for (final url in widget.existing?.galleryImagePaths ?? const <String>[])
         if (url.trim().isNotEmpty) url.trim(),
@@ -304,8 +302,7 @@ class _AdminEventFormPageState extends State<AdminEventFormPage> {
       }
       return;
     }
-    if (!_allDay &&
-        rangeStart == rangeEnd &&
+    if (rangeStart == rangeEnd &&
         _endTime.hour * 60 + _endTime.minute <=
             _dateTime.hour * 60 + _dateTime.minute) {
       if (mounted) {
@@ -328,15 +325,15 @@ class _AdminEventFormPageState extends State<AdminEventFormPage> {
       rangeStart.year,
       rangeStart.month,
       rangeStart.day,
-      _allDay ? 0 : _dateTime.hour,
-      _allDay ? 0 : _dateTime.minute,
+      _dateTime.hour,
+      _dateTime.minute,
     );
     final endWhen = DateTime(
       rangeEnd.year,
       rangeEnd.month,
       rangeEnd.day,
-      _allDay ? 0 : _endTime.hour,
-      _allDay ? 0 : _endTime.minute,
+      _endTime.hour,
+      _endTime.minute,
     );
     final locationNames = _selectedLocations.toList()
       ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
@@ -358,7 +355,7 @@ class _AdminEventFormPageState extends State<AdminEventFormPage> {
       description: _descriptionController.text.trim(),
       audienceScope: widget.existing?.audienceScope ?? '',
       municipalityId: widget.existing?.municipalityId ?? '',
-      allDay: _allDay,
+      allDay: false,
       endsAt: endWhen,
       galleryImagePaths: gallery,
     );
@@ -410,8 +407,13 @@ class _AdminEventFormPageState extends State<AdminEventFormPage> {
     return '${value.year}-$month-$day';
   }
 
-  String _hhmm(TimeOfDay time) =>
-      '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
+  String _hhmm(TimeOfDay time) {
+    final h24 = time.hour % 24;
+    final period = h24 >= 12 ? 'PM' : 'AM';
+    final h12 = h24 == 0 ? 12 : (h24 > 12 ? h24 - 12 : h24);
+    final mm = time.minute.toString().padLeft(2, '0');
+    return '$h12:$mm $period';
+  }
 
   String _scheduleHint() {
     final start = eventCalendarDay(_rangeStart);
@@ -419,16 +421,14 @@ class _AdminEventFormPageState extends State<AdminEventFormPage> {
     if (end.isBefore(start)) {
       return 'End date must be on or after the start date.';
     }
-    if (!_allDay &&
-        start == end &&
+    if (start == end &&
         _endTime.hour * 60 + _endTime.minute <=
             _dateTime.hour * 60 + _dateTime.minute) {
       return 'End time must be after the start time.';
     }
     final days = end.difference(start).inDays + 1;
-    final when = _allDay
-        ? 'all day'
-        : '${_hhmm(TimeOfDay.fromDateTime(_dateTime))}–${_hhmm(_endTime)}';
+    final when =
+        '${_hhmm(TimeOfDay.fromDateTime(_dateTime))}–${_hhmm(_endTime)}';
     return 'Duration: $days day${days == 1 ? '' : 's'} · $when · Asia/Manila. '
         'It goes live at the start and expires at the end.';
   }
@@ -450,7 +450,16 @@ class _AdminEventFormPageState extends State<AdminEventFormPage> {
     required TimeOfDay current,
     required ValueChanged<TimeOfDay> onPicked,
   }) async {
-    final picked = await showTimePicker(context: context, initialTime: current);
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: current,
+      builder: (context, child) {
+        return MediaQuery(
+          data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: false),
+          child: child ?? const SizedBox.shrink(),
+        );
+      },
+    );
     if (picked != null) onPicked(picked);
   }
 
@@ -726,18 +735,6 @@ class _AdminEventFormPageState extends State<AdminEventFormPage> {
                       ],
                     ),
                     const SizedBox(height: 8),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('All day'),
-                      subtitle: const Text(
-                        'Times use Asia/Manila.',
-                        style: TextStyle(fontSize: 12),
-                      ),
-                      value: _allDay,
-                      activeThumbColor: Colors.white,
-                      activeTrackColor: OptacaAdminTheme.primary,
-                      onChanged: (value) => setState(() => _allDay = value),
-                    ),
                     Row(
                       children: [
                         Expanded(
@@ -776,45 +773,43 @@ class _AdminEventFormPageState extends State<AdminEventFormPage> {
                         ),
                       ],
                     ),
-                    if (!_allDay) ...[
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: _scheduleTile(
-                              label: 'Start time',
-                              value: _hhmm(startTime),
-                              icon: Icons.schedule_rounded,
-                              onTap: () => _pickClock(
-                                current: startTime,
-                                onPicked: (value) => setState(() {
-                                  _dateTime = DateTime(
-                                    _dateTime.year,
-                                    _dateTime.month,
-                                    _dateTime.day,
-                                    value.hour,
-                                    value.minute,
-                                  );
-                                }),
-                              ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _scheduleTile(
+                            label: 'Start time',
+                            value: _hhmm(startTime),
+                            icon: Icons.schedule_rounded,
+                            onTap: () => _pickClock(
+                              current: startTime,
+                              onPicked: (value) => setState(() {
+                                _dateTime = DateTime(
+                                  _dateTime.year,
+                                  _dateTime.month,
+                                  _dateTime.day,
+                                  value.hour,
+                                  value.minute,
+                                );
+                              }),
                             ),
                           ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: _scheduleTile(
-                              label: 'End time',
-                              value: _hhmm(_endTime),
-                              icon: Icons.schedule_rounded,
-                              onTap: () => _pickClock(
-                                current: _endTime,
-                                onPicked: (value) =>
-                                    setState(() => _endTime = value),
-                              ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _scheduleTile(
+                            label: 'End time',
+                            value: _hhmm(_endTime),
+                            icon: Icons.schedule_rounded,
+                            onTap: () => _pickClock(
+                              current: _endTime,
+                              onPicked: (value) =>
+                                  setState(() => _endTime = value),
                             ),
                           ),
-                        ],
-                      ),
-                    ],
+                        ),
+                      ],
+                    ),
                     const SizedBox(height: 8),
                     Text(
                       hint,

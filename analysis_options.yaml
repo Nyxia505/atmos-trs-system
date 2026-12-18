@@ -17,6 +17,11 @@ analyzer:
     - macos/**
     - linux/**
     - _restore_backups/**
+    # Nested Flutter package — analyzed via its own pubspec (trip_plan),
+    # not as atmos_trs_system (which has a different TouristSpot model).
+    - linontripplanner-main/**
+    - lib/tripplan/main/**
+    - .tools/**
 include: package:flutter_lints/flutter.yaml
 
 linter:

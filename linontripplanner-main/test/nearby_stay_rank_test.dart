@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:trip_plan/data.dart';
 import 'package:trip_plan/tourist_plan/nearby_stay.dart';
 
 NearbyStay _stay(String name, double? km) => NearbyStay(
@@ -8,6 +9,23 @@ NearbyStay _stay(String name, double? km) => NearbyStay(
       location: 'Oroquieta City',
       roadKm: km,
     );
+
+TouristSpot _spot({
+  required String name,
+  required String type,
+  String category = '',
+}) {
+  return TouristSpot(
+    name: name,
+    priceRange: '0',
+    imagePath: '',
+    location: 'Plaridel',
+    rating: 4,
+    description: '',
+    type: type,
+    category: category,
+  );
+}
 
 void main() {
   test('keeps only stays inside the first radius that has results', () {
@@ -41,5 +59,34 @@ void main() {
     expect(stayTypeMatches('Pension House'), isTrue);
     expect(stayTypeMatches('Homestay'), isTrue);
     expect(stayTypeMatches('Restaurant'), isFalse);
+  });
+
+  test('day-visit Beach Resort spots are not lodging for Where to Stay', () {
+    expect(
+      catalogSpotIsLodging(
+        _spot(name: 'Bawbawon Beach Resort', type: 'Nature'),
+      ),
+      isFalse,
+    );
+    expect(
+      catalogSpotIsLodging(
+        _spot(name: 'Day Dream Ranch Resort', type: 'Relaxation'),
+      ),
+      isFalse,
+    );
+    expect(
+      catalogSpotIsLodging(_spot(name: 'City Inn', type: 'hotel')),
+      isTrue,
+    );
+    expect(
+      catalogSpotIsLodging(
+        _spot(
+          name: 'Seaside Rooms',
+          type: 'Relaxation',
+          category: 'Hotel',
+        ),
+      ),
+      isTrue,
+    );
   });
 }

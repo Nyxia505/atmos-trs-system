@@ -1,4 +1,6 @@
-﻿import 'package:flutter/material.dart';
+﻿import 'dart:async';
+
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../data.dart';
@@ -25,9 +27,13 @@ class TouristTripPlannerScreen extends StatefulWidget {
   /// Optional spots pre-selected from Home Most Visited / Suggested.
   final List<TouristSpot> initialSpots;
 
+  /// When set (Edit in planner), hydrate Details + Assign days from this plan.
+  final SavedTripPlan? initialTrip;
+
   const TouristTripPlannerScreen({
     super.key,
     this.initialSpots = const [],
+    this.initialTrip,
   });
 
   @override
@@ -45,10 +51,19 @@ class _TouristTripPlannerScreenState extends State<TouristTripPlannerScreen> {
   void initState() {
     super.initState();
     _w = TripWizardController();
+    _w.addListener(_onChanged);
+    tourismCatalogRevision.addListener(_onCatalogRevision);
+    final edit = widget.initialTrip;
+    if (edit != null) {
+      _travelersCtrl.text = '${edit.travelers < 1 ? 1 : edit.travelers}';
+      // Load async; UI shows loading via wizard notify + Assign days step.
+      unawaited(_w.loadFromSavedPlan(edit));
+      return;
+    }
     final now = DateTime.now();
     _w.setArrival(now);
     _w.setDayCount(3);
-    _w.addListener(_onChanged);
+    unawaited(_w.ensureDefaultInterests());
     final queued = takePendingItinerarySpotNames();
     final seed = <TouristSpot>[
       ...widget.initialSpots,
@@ -64,12 +79,17 @@ class _TouristTripPlannerScreenState extends State<TouristTripPlannerScreen> {
     }
   }
 
+  void _onCatalogRevision() {
+    unawaited(_w.ensureDefaultInterests());
+  }
+
   void _onChanged() {
     if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    tourismCatalogRevision.removeListener(_onCatalogRevision);
     _w.removeListener(_onChanged);
     _w.dispose();
     _travelersCtrl.dispose();
@@ -706,11 +726,56 @@ class _TripInfoStep extends StatelessWidget {
                       ),
                       helpText: 'Travel dates',
                       saveText: 'Save',
+                      builder: (ctx, child) {
+                        return Stack(
+                          children: [
+                            child ?? const SizedBox.shrink(),
+                            Positioned(
+                              left: 0,
+                              right: 0,
+                              bottom: 0,
+                              child: Material(
+                                color: Theme.of(ctx).colorScheme.surface,
+                                elevation: 8,
+                                child: SafeArea(
+                                  top: false,
+                                  child: Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      16,
+                                      10,
+                                      16,
+                                      12,
+                                    ),
+                                    child: Text(
+                                      'Double-tap a date if you want a 1-day trip.',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: accent,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        );
+                      },
                     );
                     if (range != null) {
                       wizard.setDateRange(range.start, range.end);
                     }
                   },
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Double-tap a date if you want a 1-day trip. Each spot stay is at most 30 minutes.',
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.35,
+                  color: Colors.black.withValues(alpha: 0.62),
                 ),
               ),
               const SizedBox(height: 14),
@@ -763,6 +828,8 @@ class _TripInfoStep extends StatelessWidget {
           child: ValueListenableBuilder<int>(
             valueListenable: tourismCatalogRevision,
             builder: (context, _, __) {
+              // Keep defaults in sync when Firestore categories arrive late.
+              unawaited(wizard.ensureDefaultInterests());
               final categories = catalogSpotCategories();
               if (categories.isEmpty) {
                 return Text(
