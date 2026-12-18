@@ -23,6 +23,16 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      # Gitignored local upload keys. CI uses empty values; real keys stay on the machine.
+      - name: Stub local Supabase secrets
+        run: |
+          cat > lib/config/supabase_secrets.local.dart << 'EOF'
+          abstract final class SupabaseSecretsLocal {
+            static const String anonKey = '';
+            static const String serviceRoleKey = '';
+          }
+          EOF
+
       - name: Analyze
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
