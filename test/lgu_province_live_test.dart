@@ -125,6 +125,52 @@ void main() {
     expect(LguEventService.lguMayManage(post, 'oroquieta'), isFalse);
   });
 
+  test('a posted event still notifies tourists after its date has passed', () {
+    final start = LguEventService.instantFromManilaWall(DateTime(2026, 12, 7));
+    final end = LguEventService.instantFromManilaWall(DateTime(2026, 12, 8));
+    final posted = DateTime(2026, 12, 9, 23);
+    final data = <String, dynamic>{
+      'title': 'Testing',
+      'type': 'General',
+      'status': 'approved',
+      'published': false,
+      'scheduleState': 'scheduled',
+      'allDay': true,
+      'startsAt': start,
+      'endsAt': end,
+      'municipalityName': 'Oroquieta City',
+      'createdAt': posted,
+    };
+    expect(LguEventService.isVisibleToTourists(data, posted), isFalse);
+    expect(LguEventService.shouldNotifyTourists(data, posted), isTrue);
+    expect(
+      LguEventService.shouldNotifyTourists({
+        'title': 'Testing',
+        'eventType': 'General',
+        'published': true,
+        'status': 'approved',
+        'startAt': start,
+        'municipality': 'Oroquieta City',
+      }, posted),
+      isTrue,
+    );
+    expect(
+      LguEventService.shouldNotifyTourists({
+        'title': 'Hidden',
+        'status': 'rejected',
+        'published': true,
+      }),
+      isFalse,
+    );
+    expect(
+      LguEventService.shouldNotifyTourists(
+        governorAnnouncement(published: false),
+        posted,
+      ),
+      isFalse,
+    );
+  });
+
   test('LGU live posts still appear in every Province Live feed', () {
     final post = lguEvent();
     expect(

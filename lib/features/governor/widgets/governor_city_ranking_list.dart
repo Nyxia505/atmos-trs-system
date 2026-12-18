@@ -1,4 +1,5 @@
 import 'package:atmos_trs_system/features/governor/theme/governor_dashboard_tokens.dart';
+import 'package:atmos_trs_system/utils/format_count.dart';
 import 'package:flutter/material.dart';
 
 /// Horizontal ranked progress list for city / LGU tourist volume.
@@ -122,7 +123,7 @@ class _RankRow extends StatelessWidget {
                     ),
                   ),
                   Text(
-                    '$count',
+                    formatCount(count),
                     style: GovernorDashboardTokens.sectionTitle(
                       size: dense ? 11.5 : 12.5,
                       color: GovernorDashboardTokens.primary,

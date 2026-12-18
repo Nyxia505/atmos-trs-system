@@ -6,6 +6,7 @@ import 'package:atmos_trs_system/features/governor/widgets/governor_chart_card.d
 import 'package:atmos_trs_system/features/governor/widgets/governor_city_ranking_list.dart';
 import 'package:atmos_trs_system/utils/analytics_graphs_pdf.dart';
 import 'package:atmos_trs_system/utils/checkin_visitor_count.dart';
+import 'package:atmos_trs_system/utils/format_count.dart';
 import 'package:atmos_trs_system/utils/visit_analytics.dart';
 import 'package:atmos_trs_system/widgets/tourism_analytics_report.dart';
 import 'package:atmos_trs_system/widgets/tourism_dss_panel.dart';
@@ -71,6 +72,17 @@ class VisitAnalyticsBoard extends StatefulWidget {
 class _VisitAnalyticsBoardState extends State<VisitAnalyticsBoard> {
   String _range = 'This Month';
   List<AnalyticsGraphNote> _printNotes = const [];
+  bool _printing = false;
+
+  Future<void> _printGraphs(TourismAnalyticsReportData data) async {
+    if (_printing) return;
+    setState(() => _printing = true);
+    try {
+      await showTourismAnalyticsReport(context, data);
+    } finally {
+      if (mounted) setState(() => _printing = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -116,11 +128,16 @@ class _VisitAnalyticsBoardState extends State<VisitAnalyticsBoard> {
         final printButton = Align(
           alignment: Alignment.centerRight,
           child: OutlinedButton.icon(
-            onPressed: () => showTourismAnalyticsReport(
-              context,
-              _reportData(snapshot, rankingTitle, ranking),
-            ),
-            icon: const Icon(Icons.print_outlined, size: 16),
+            onPressed: _printing
+                ? null
+                : () => _printGraphs(_reportData(snapshot, rankingTitle, ranking)),
+            icon: _printing
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.print_outlined, size: 16),
             label: const Text('Print graphs'),
             style: OutlinedButton.styleFrom(
               visualDensity: VisualDensity.compact,
@@ -282,7 +299,7 @@ class _VisitAnalyticsBoardState extends State<VisitAnalyticsBoard> {
       title: 'Top categories',
       icon: Icons.donut_large_rounded,
       child: GovernorDonutChart(
-        centerLabel: total > 0 ? '$total\nvisits' : null,
+        centerLabel: total > 0 ? '${formatCount(total)}\nvisits' : null,
         emptyMessage: _periodEmptyMessage(snapshot, 'category visits'),
         showCounts: true,
         segments: [
@@ -316,12 +333,12 @@ class _VisitAnalyticsBoardState extends State<VisitAnalyticsBoard> {
   }
 
   Widget _genderCard(VisitAnalyticsSnapshot snapshot) {
-    final total = snapshot.male + snapshot.female + snapshot.otherGender;
+    final total = snapshot.male + snapshot.female;
     return GovernorChartCard(
       title: 'Gender',
       icon: Icons.people_alt_rounded,
       child: GovernorDonutChart(
-        centerLabel: total > 0 ? '$total' : null,
+        centerLabel: total > 0 ? formatCount(total) : null,
         emptyMessage: _periodEmptyMessage(snapshot, 'gender counts'),
         segments: [
           GovernorDonutSegment(
@@ -333,11 +350,6 @@ class _VisitAnalyticsBoardState extends State<VisitAnalyticsBoard> {
             label: 'Female',
             value: snapshot.female.toDouble(),
             color: GovernorDashboardTokens.genderFemale,
-          ),
-          GovernorDonutSegment(
-            label: 'Others',
-            value: snapshot.otherGender.toDouble(),
-            color: GovernorDashboardTokens.genderOther,
           ),
         ],
       ),
@@ -361,7 +373,7 @@ class _VisitAnalyticsBoardState extends State<VisitAnalyticsBoard> {
       title: 'Local vs foreign',
       icon: Icons.public_rounded,
       child: GovernorDonutChart(
-        centerLabel: total > 0 ? '$total' : null,
+        centerLabel: total > 0 ? formatCount(total) : null,
         emptyMessage: _periodEmptyMessage(snapshot, 'residence counts'),
         segments: [
           GovernorDonutSegment(

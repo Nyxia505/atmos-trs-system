@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:atmos_trs_system/utils/analytics_graphs_pdf.dart';
+import 'package:atmos_trs_system/utils/format_count.dart';
 import 'package:atmos_trs_system/utils/checkin_time.dart';
 import 'package:atmos_trs_system/utils/visit_analytics.dart';
 import 'package:atmos_trs_system/widgets/atmos_square_logo.dart';
@@ -44,15 +45,18 @@ class TourismAnalyticsReportData {
   final String fileName;
 }
 
-/// Opens the system print dialog for the report. Does not leave the dashboard.
+/// Opens the print preview for the report. Does not leave the dashboard.
+///
+/// The PDF is built inside [Printing.layoutPdf] so the preview opens on click.
+/// Fonts stay the built-in PDF faces — fetching Poppins here held the preview
+/// for many seconds on every print.
 Future<void> showTourismAnalyticsReport(
   BuildContext context,
   TourismAnalyticsReportData data,
 ) async {
   try {
-    final bytes = await buildTourismAnalyticsReportPdf(data);
     await Printing.layoutPdf(
-      onLayout: (_) async => bytes,
+      onLayout: (_) => buildTourismAnalyticsReportPdf(data),
       name: data.fileName,
     );
   } catch (_) {
@@ -71,7 +75,6 @@ const _pdfMuted = PdfColor.fromInt(0xFF6B7280);
 const _pdfCardBorder = PdfColor.fromInt(0xFFFFEDD5);
 const _pdfMale = PdfColor.fromInt(0xFFF97316);
 const _pdfFemale = PdfColor.fromInt(0xFF3B82F6);
-const _pdfOthers = PdfColor.fromInt(0xFF22C55E);
 const _pdfLocal = PdfColor.fromInt(0xFFC2410C);
 const _pdfForeign = PdfColor.fromInt(0xFFF97316);
 
@@ -82,7 +85,7 @@ Future<Uint8List> buildTourismAnalyticsReportPdf(TourismAnalyticsReportData data
       ? data.extraRanking
       : snap.spots;
   final peak = snap.arrivals.isEmpty ? 0 : snap.arrivals.reduce(math.max).round();
-  final genderTotal = snap.male + snap.female + snap.otherGender;
+  final genderTotal = snap.male + snap.female;
 
   pw.MemoryImage? logo;
   try {
@@ -90,15 +93,7 @@ Future<Uint8List> buildTourismAnalyticsReportPdf(TourismAnalyticsReportData data
     logo = pw.MemoryImage(raw.buffer.asUint8List());
   } catch (_) {}
 
-  pw.Font? regular;
-  pw.Font? bold;
-  try {
-    regular = await PdfGoogleFonts.poppinsRegular();
-    bold = await PdfGoogleFonts.poppinsBold();
-  } catch (_) {}
-
   pw.TextStyle t(double size, {bool heavy = false, PdfColor? color}) => pw.TextStyle(
-        font: heavy ? (bold ?? regular) : regular,
         fontSize: size,
         fontWeight: heavy ? pw.FontWeight.bold : pw.FontWeight.normal,
         color: color ?? _pdfInk,
@@ -147,7 +142,6 @@ Future<Uint8List> buildTourismAnalyticsReportPdf(TourismAnalyticsReportData data
                   child: _pdfGenderBars(
                     male: snap.male,
                     female: snap.female,
-                    others: snap.otherGender,
                     total: genderTotal,
                     t: t,
                   ),
@@ -168,8 +162,8 @@ Future<Uint8List> buildTourismAnalyticsReportPdf(TourismAnalyticsReportData data
         crossAxisAlignment: pw.CrossAxisAlignment.stretch,
         children: [
           _pdfCard(
-            title: 'Age Range by Gender',
-            trailing: 'Male  ·  Female  ·  Others',
+            title: 'Age Range',
+            trailing: 'Total',
             t: t,
             child: _pdfAgeByGender(snap.ageSeries, t),
           ),
@@ -424,7 +418,7 @@ pw.Widget _pdfHBars(
             pw.SizedBox(width: 6),
             pw.SizedBox(
               width: 28,
-              child: pw.Text('${rows[i].value}', style: t(9, heavy: true), textAlign: pw.TextAlign.right),
+              child: pw.Text(formatCount(rows[i].value), style: t(9, heavy: true), textAlign: pw.TextAlign.right),
             ),
           ],
         ),
@@ -436,14 +430,13 @@ pw.Widget _pdfHBars(
 pw.Widget _pdfGenderBars({
   required int male,
   required int female,
-  required int others,
   required int total,
   required pw.TextStyle Function(double size, {bool heavy, PdfColor? color}) t,
 }) {
   if (total <= 0) {
     return pw.Text('No gender counts in this period.', style: t(10, color: _pdfMuted));
   }
-  final maxV = [male, female, others].reduce(math.max);
+  final maxV = [male, female].reduce(math.max);
   pw.Widget row(String label, int value, PdfColor color) => pw.Padding(
         padding: const pw.EdgeInsets.only(bottom: 6),
         child: pw.Row(
@@ -467,7 +460,7 @@ pw.Widget _pdfGenderBars({
               ),
             ),
             pw.SizedBox(width: 6),
-            pw.Text('$value', style: t(9, heavy: true)),
+            pw.Text(formatCount(value), style: t(9, heavy: true)),
           ],
         ),
       );
@@ -476,9 +469,8 @@ pw.Widget _pdfGenderBars({
     children: [
       row('Male', male, _pdfMale),
       row('Female', female, _pdfFemale),
-      row('Others', others, _pdfOthers),
       pw.SizedBox(height: 4),
-      pw.Text('Total $total', style: t(9, color: _pdfMuted)),
+      pw.Text('Total ${formatCount(total)}', style: t(9, color: _pdfMuted)),
     ],
   );
 }
@@ -499,43 +491,13 @@ pw.Widget _pdfAgeByGender(
       : series;
   var maxV = 0;
   for (final row in rows) {
-    for (final v in [row.male, row.female, row.others]) {
-      if (v > maxV) maxV = v;
-    }
+    final total = row.male + row.female;
+    if (total > maxV) maxV = total;
   }
   if (maxV == 0) {
     return pw.Text(
       'No age-range data for this period. Age is counted only when a birth date is on the check-in or the tourist profile.',
       style: t(9, color: _pdfMuted),
-    );
-  }
-  pw.Widget bar(int value, PdfColor color) {
-    final factor = value <= 0 ? 0.0 : (value / maxV).clamp(0.0, 1.0);
-    return pw.Padding(
-      padding: const pw.EdgeInsets.only(bottom: 2),
-      child: pw.Row(
-        children: [
-          pw.Expanded(
-            child: pw.Container(
-              height: 8,
-              alignment: pw.Alignment.centerLeft,
-              color: const PdfColor.fromInt(0xFFF3F4F6),
-              child: factor > 0
-                  ? pw.Container(
-                      width: 200 * factor,
-                      height: 8,
-                      decoration: pw.BoxDecoration(
-                        color: color,
-                        borderRadius: pw.BorderRadius.circular(6),
-                      ),
-                    )
-                  : null,
-            ),
-          ),
-          pw.SizedBox(width: 4),
-          pw.SizedBox(width: 22, child: pw.Text('$value', style: t(7, heavy: true))),
-        ],
-      ),
     );
   }
 
@@ -545,17 +507,29 @@ pw.Widget _pdfAgeByGender(
         pw.Padding(
           padding: const pw.EdgeInsets.only(bottom: 6),
           child: pw.Row(
-            crossAxisAlignment: pw.CrossAxisAlignment.start,
             children: [
-              pw.SizedBox(width: 40, child: pw.Text(row.label, style: t(9, heavy: true))),
+              pw.SizedBox(width: 52, child: pw.Text(row.label, style: t(9, heavy: true))),
               pw.Expanded(
-                child: pw.Column(
-                  children: [
-                    bar(row.male, _pdfMale),
-                    bar(row.female, _pdfFemale),
-                    bar(row.others, _pdfOthers),
-                  ],
+                child: pw.Container(
+                  height: 8,
+                  alignment: pw.Alignment.centerLeft,
+                  color: const PdfColor.fromInt(0xFFF3F4F6),
+                  child: (row.male + row.female) > 0
+                      ? pw.Container(
+                          width: 200 * ((row.male + row.female) / maxV).clamp(0.0, 1.0),
+                          height: 8,
+                          decoration: pw.BoxDecoration(
+                            color: _pdfMale,
+                            borderRadius: pw.BorderRadius.circular(6),
+                          ),
+                        )
+                      : null,
                 ),
+              ),
+              pw.SizedBox(width: 4),
+              pw.SizedBox(
+                width: 28,
+                child: pw.Text(formatCount(row.male + row.female), style: t(8, heavy: true), textAlign: pw.TextAlign.right),
               ),
             ],
           ),
@@ -618,7 +592,7 @@ class TourismAnalyticsReportView extends StatelessWidget {
     final snap = data.snapshot;
     final arrivals = snap.arrivals;
     final peak = arrivals.isEmpty ? 0 : arrivals.reduce(math.max).round();
-    final genderTotal = snap.male + snap.female + snap.otherGender;
+    final genderTotal = snap.male + snap.female;
     final spots = data.includeExtraRanking && data.extraRanking.isNotEmpty
         ? data.extraRanking
         : snap.spots;
@@ -675,7 +649,6 @@ class TourismAnalyticsReportView extends StatelessWidget {
                                   child: _GenderBars(
                                     male: snap.male,
                                     female: snap.female,
-                                    others: snap.otherGender,
                                     total: genderTotal,
                                   ),
                                 );
@@ -711,9 +684,16 @@ class TourismAnalyticsReportView extends StatelessWidget {
                         child: Column(
                           children: [
                             _ReportCard(
-                              title: 'Age Range by Gender',
+                              title: 'Age Range',
                               icon: Icons.groups_rounded,
-                              trailing: const _AgeLegend(),
+                              trailing: const Text(
+                                'Total',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: _orange,
+                                ),
+                              ),
                               child: _AgeByGenderBars(series: snap.ageSeries),
                             ),
                             const SizedBox(height: 12),
@@ -1063,7 +1043,7 @@ class _HorizontalBars extends StatelessWidget {
                 const SizedBox(width: 8),
                 SizedBox(
                   width: 36,
-                  child: Text('${row.value}', textAlign: TextAlign.right, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: _ink)),
+                  child: Text(formatCount(row.value), textAlign: TextAlign.right, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: _ink)),
                 ),
               ],
             ),
@@ -1074,11 +1054,10 @@ class _HorizontalBars extends StatelessWidget {
 }
 
 class _GenderBars extends StatelessWidget {
-  const _GenderBars({required this.male, required this.female, required this.others, required this.total});
+  const _GenderBars({required this.male, required this.female, required this.total});
 
   final int male;
   final int female;
-  final int others;
   final int total;
 
   @override
@@ -1087,9 +1066,8 @@ class _GenderBars extends StatelessWidget {
       return const Text('No gender counts in this period.', style: TextStyle(color: _muted, fontSize: 12.5));
     }
     final rows = [
-      (icon: Icons.male_rounded, label: 'Male', value: male),
-      (icon: Icons.female_rounded, label: 'Female', value: female),
-      (icon: Icons.more_horiz_rounded, label: 'Others', value: others),
+      (icon: Icons.male_rounded, label: 'Male', value: male, colors: const [Color(0xFFFDBA74), Color(0xFFF97316)]),
+      (icon: Icons.female_rounded, label: 'Female', value: female, colors: const [Color(0xFF93C5FD), Color(0xFF3B82F6)]),
     ];
     final maxV = rows.map((row) => row.value).reduce(math.max);
     return Column(
@@ -1099,7 +1077,7 @@ class _GenderBars extends StatelessWidget {
             padding: const EdgeInsets.only(bottom: 10),
             child: Row(
               children: [
-                Icon(row.icon, size: 18, color: _orange),
+                Icon(row.icon, size: 18, color: row.colors.last),
                 const SizedBox(width: 6),
                 SizedBox(width: 58, child: Text(row.label, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600))),
                 Expanded(
@@ -1112,9 +1090,9 @@ class _GenderBars extends StatelessWidget {
                           const ColoredBox(color: Color(0xFFF3F4F6)),
                           FractionallySizedBox(
                             widthFactor: maxV <= 0 ? 0 : (row.value / maxV).clamp(0.0, 1.0),
-                            child: const DecoratedBox(
+                            child: DecoratedBox(
                               decoration: BoxDecoration(
-                                gradient: LinearGradient(colors: [Color(0xFFFDBA74), Color(0xFFF97316)]),
+                                gradient: LinearGradient(colors: row.colors),
                               ),
                             ),
                           ),
@@ -1125,40 +1103,11 @@ class _GenderBars extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 Text(
-                  '${row.value}  ${total == 0 ? 0 : (row.value / total * 100).round()}%',
+                  '${formatCount(row.value)}  ${total == 0 ? 0 : (row.value / total * 100).round()}%',
                   style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: _ink),
                 ),
               ],
             ),
-          ),
-      ],
-    );
-  }
-}
-
-class _AgeLegend extends StatelessWidget {
-  const _AgeLegend();
-
-  @override
-  Widget build(BuildContext context) {
-    const items = [
-      (Color(0xFFF97316), 'Male'),
-      (Color(0xFF3B82F6), 'Female'),
-      (Color(0xFF22C55E), 'Others'),
-    ];
-    return Wrap(
-      spacing: 8,
-      runSpacing: 4,
-      alignment: WrapAlignment.end,
-      children: [
-        for (final item in items)
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(width: 10, height: 10, decoration: BoxDecoration(color: item.$1, borderRadius: BorderRadius.circular(2))),
-              const SizedBox(width: 4),
-              Text(item.$2, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: _muted)),
-            ],
           ),
       ],
     );
@@ -1184,9 +1133,8 @@ class _AgeByGenderBars extends StatelessWidget {
         : series;
     var maxV = 0;
     for (final row in rows) {
-      for (final value in [row.male, row.female, row.others]) {
-        if (value > maxV) maxV = value;
-      }
+      final total = row.male + row.female;
+      if (total > maxV) maxV = total;
     }
     if (maxV == 0) {
       return const Text(
@@ -1203,18 +1151,19 @@ class _AgeByGenderBars extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 SizedBox(
-                  width: 52,
-                  child: Text(row.label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: _ink)),
+                  width: 64,
+                  child: Text(
+                    row.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: _ink),
+                  ),
                 ),
                 Expanded(
-                  child: Column(
-                    children: [
-                      _GenderBar(value: row.male, maxValue: maxV, colors: const [Color(0xFFFDBA74), Color(0xFFF97316)]),
-                      const SizedBox(height: 3),
-                      _GenderBar(value: row.female, maxValue: maxV, colors: const [Color(0xFF93C5FD), Color(0xFF3B82F6)]),
-                      const SizedBox(height: 3),
-                      _GenderBar(value: row.others, maxValue: maxV, colors: const [Color(0xFF86EFAC), Color(0xFF22C55E)]),
-                    ],
+                  child: _GenderBar(
+                    value: row.male + row.female,
+                    maxValue: maxV,
+                    colors: const [Color(0xFFFDBA74), Color(0xFFF97316)],
                   ),
                 ),
               ],
@@ -1260,7 +1209,7 @@ class _GenderBar extends StatelessWidget {
                 left: value <= 0 ? 0 : (barWidth + 4).clamp(0, math.max(0, track - 28)),
                 top: 0,
                 child: Text(
-                  '$value',
+                  formatCount(value),
                   style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: _ink, height: 1.5),
                 ),
               ),
@@ -1361,7 +1310,7 @@ class _NamedBar extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
-            Text('$value', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: _ink)),
+            Text(formatCount(value), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: _ink)),
           ],
         ),
       ],
@@ -1426,7 +1375,7 @@ class _SpotBars extends StatelessWidget {
                 SizedBox(
                   width: 32,
                   child: Text(
-                    '${row.count}',
+                    formatCount(row.count),
                     textAlign: TextAlign.right,
                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: _ink),
                   ),

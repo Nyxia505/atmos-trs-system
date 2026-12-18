@@ -420,35 +420,11 @@ class _QrPhoneArt extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return const SizedBox(
-      width: 150,
+      width: 92,
       height: 168,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Positioned(
-            right: 6,
-            bottom: 10,
-            child: _Blob(size: 78, color: Color(0xFFFFE3CC)),
-          ),
-          _PhoneFrame(
-            width: 96,
-            height: 152,
-            bezel: Color(0xFFFF7A1A),
-            tilt: -0.06,
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(10, 18, 10, 16),
-              child: CustomPaint(painter: _DecorativeQrPainter()),
-            ),
-          ),
-          Positioned(
-            right: 18,
-            bottom: 22,
-            child: _RoundBadge(
-              color: Color(0xFFFF7A1A),
-              icon: Icons.person_rounded,
-            ),
-          ),
-        ],
+      child: Image(
+        image: AssetImage('assets/mockup/qr_check_in.png'),
+        fit: BoxFit.contain,
       ),
     );
   }
@@ -460,32 +436,11 @@ class _VrPhoneArt extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return const SizedBox(
-      width: 168,
+      width: 112,
       height: 168,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Positioned(
-            left: 8,
-            bottom: 16,
-            child: _Blob(size: 88, color: Color(0xFFFFE7D4)),
-          ),
-          _PhoneFrame(
-            width: 108,
-            height: 150,
-            bezel: Color(0xFF2A241F),
-            child: CustomPaint(painter: _DestinationScenePainter()),
-          ),
-          Positioned(
-            left: 8,
-            bottom: 18,
-            child: _RoundBadge(
-              color: Color(0xFFFF7A1A),
-              icon: Icons.threesixty_rounded,
-              label: '360°',
-            ),
-          ),
-        ],
+      child: Image(
+        image: AssetImage('assets/mockup/vr_tour_plaza.jpg'),
+        fit: BoxFit.contain,
       ),
     );
   }
@@ -497,32 +452,11 @@ class _CheckInPhoneArt extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return const SizedBox(
-      width: 160,
+      width: 92,
       height: 168,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Positioned(
-            right: 0,
-            top: 18,
-            child: _Blob(size: 72, color: Color(0xFFFFE8D8)),
-          ),
-          _PhoneFrame(
-            width: 92,
-            height: 150,
-            bezel: Color(0xFFF4F6F8),
-            bezelBorder: Color(0xFFE5E7EB),
-            child: CustomPaint(painter: _CheckInScenePainter()),
-          ),
-          Positioned(
-            right: 16,
-            top: 18,
-            child: _RoundBadge(
-              color: Color(0xFF22C55E),
-              icon: Icons.check_rounded,
-            ),
-          ),
-        ],
+      child: Image(
+        image: AssetImage('assets/mockup/lgu_check_in.jpg'),
+        fit: BoxFit.contain,
       ),
     );
   }
@@ -621,51 +555,6 @@ class _ItineraryMapArt extends StatelessWidget {
   }
 }
 
-class _PhoneFrame extends StatelessWidget {
-  const _PhoneFrame({
-    required this.width,
-    required this.height,
-    required this.bezel,
-    required this.child,
-    this.bezelBorder,
-    this.tilt = 0,
-  });
-
-  final double width;
-  final double height;
-  final Color bezel;
-  final Color? bezelBorder;
-  final double tilt;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final phone = Container(
-      width: width,
-      height: height,
-      padding: const EdgeInsets.all(5),
-      decoration: BoxDecoration(
-        color: bezel,
-        borderRadius: BorderRadius.circular(18),
-        border: bezelBorder == null ? null : Border.all(color: bezelBorder!),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF0F172A).withValues(alpha: 0.12),
-            blurRadius: 14,
-            offset: const Offset(0, 8),
-          ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(14),
-        child: ColoredBox(color: Colors.white, child: child),
-      ),
-    );
-    if (tilt == 0) return phone;
-    return Transform.rotate(angle: tilt, child: phone);
-  }
-}
-
 class _Blob extends StatelessWidget {
   const _Blob({required this.size, required this.color});
 
@@ -678,44 +567,6 @@ class _Blob extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-    );
-  }
-}
-
-class _RoundBadge extends StatelessWidget {
-  const _RoundBadge({required this.color, required this.icon, this.label});
-
-  final Color color;
-  final IconData icon;
-  final String? label;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: label == null ? 34 : 46,
-      height: label == null ? 34 : 46,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: color,
-        shape: BoxShape.circle,
-        boxShadow: [
-          BoxShadow(
-            color: color.withValues(alpha: 0.35),
-            blurRadius: 8,
-            offset: const Offset(0, 3),
-          ),
-        ],
-      ),
-      child: label == null
-          ? Icon(icon, color: Colors.white, size: 18)
-          : Text(
-              label!,
-              style: GoogleFonts.montserrat(
-                color: Colors.white,
-                fontSize: 11,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
     );
   }
 }
@@ -783,102 +634,6 @@ class _DecorativeQrPainter extends CustomPainter {
       ..strokeCap = StrokeCap.round;
     canvas.drawLine(Offset(cell * 3.2, cell * 0.2), Offset(cell * 3.2, cell * 1.1), corner);
     canvas.drawLine(Offset(cell * 3.2, cell * 0.2), Offset(cell * 4.2, cell * 0.2), corner);
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
-}
-
-class _DestinationScenePainter extends CustomPainter {
-  const _DestinationScenePainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final sky = Rect.fromLTWH(0, 0, size.width, size.height);
-    canvas.drawRect(
-      sky,
-      Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color(0xFF8EC8F5), Color(0xFFE8F4FF)],
-        ).createShader(sky),
-    );
-    canvas.drawCircle(
-      Offset(size.width * 0.78, size.height * 0.18),
-      8,
-      Paint()..color = const Color(0xFFFFE08A),
-    );
-    canvas.drawOval(
-      Rect.fromCenter(
-        center: Offset(size.width * 0.5, size.height * 0.78),
-        width: size.width,
-        height: size.height * 0.38,
-      ),
-      Paint()..color = const Color(0xFF7DBE6A),
-    );
-    final building = RRect.fromRectAndRadius(
-      Rect.fromLTWH(size.width * 0.22, size.height * 0.34, size.width * 0.56, size.height * 0.4),
-      const Radius.circular(4),
-    );
-    canvas.drawRRect(building, Paint()..color = const Color(0xFFF3E0C4));
-    canvas.drawRect(
-      Rect.fromLTWH(size.width * 0.18, size.height * 0.30, size.width * 0.64, size.height * 0.08),
-      Paint()..color = const Color(0xFFE7C99A),
-    );
-    final door = Paint()..color = const Color(0xFFC4A574);
-    canvas.drawRect(
-      Rect.fromLTWH(size.width * 0.44, size.height * 0.52, size.width * 0.12, size.height * 0.22),
-      door,
-    );
-    _palm(canvas, Offset(size.width * 0.16, size.height * 0.62));
-    _palm(canvas, Offset(size.width * 0.84, size.height * 0.58));
-  }
-
-  void _palm(Canvas canvas, Offset base) {
-    canvas.drawLine(
-      base,
-      base.translate(0, 22),
-      Paint()
-        ..color = const Color(0xFF8A5A32)
-        ..strokeWidth = 2
-        ..strokeCap = StrokeCap.round,
-    );
-    final leaf = Paint()
-      ..color = const Color(0xFF2F8F4E)
-      ..style = PaintingStyle.fill;
-    canvas.drawOval(Rect.fromCenter(center: base.translate(-8, -2), width: 16, height: 7), leaf);
-    canvas.drawOval(Rect.fromCenter(center: base.translate(8, -2), width: 16, height: 7), leaf);
-    canvas.drawOval(Rect.fromCenter(center: base.translate(0, -6), width: 8, height: 12), leaf);
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
-}
-
-class _CheckInScenePainter extends CustomPainter {
-  const _CheckInScenePainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.drawRect(Offset.zero & size, Paint()..color = const Color(0xFFF8FAFC));
-    final ring = Paint()
-      ..color = const Color(0xFFBFDBFE)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 6;
-    final center = Offset(size.width * 0.5, size.height * 0.58);
-    canvas.drawCircle(center, 22, ring);
-    canvas.drawCircle(
-      center,
-      10,
-      Paint()..color = const Color(0xFF3B82F6).withValues(alpha: 0.25),
-    );
-    final pin = Path()
-      ..moveTo(center.dx, center.dy - 28)
-      ..quadraticBezierTo(center.dx + 16, center.dy - 8, center.dx, center.dy + 6)
-      ..quadraticBezierTo(center.dx - 16, center.dy - 8, center.dx, center.dy - 28);
-    canvas.drawPath(pin, Paint()..color = const Color(0xFFF97316));
-    canvas.drawCircle(Offset(center.dx, center.dy - 16), 4, Paint()..color = Colors.white);
   }
 
   @override

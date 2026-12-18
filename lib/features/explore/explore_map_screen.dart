@@ -80,6 +80,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
     visits = await VisitRecordImageResolver.enrichAndPersist(
       visits,
       spots: displaySpots,
+      persistVisits: true,
     );
     final recent = visits.take(3).toList();
 

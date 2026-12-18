@@ -1,4 +1,5 @@
 import 'package:atmos_trs_system/features/governor/theme/governor_dashboard_tokens.dart';
+import 'package:atmos_trs_system/utils/format_count.dart';
 import 'package:atmos_trs_system/widgets/chart_transition.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/foundation.dart';
@@ -203,7 +204,7 @@ class _GovernorDonutChartState extends State<GovernorDonutChart> {
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
           child: Text(
-            '${segment.label}\n$visits visit${visits == 1 ? '' : 's'} · ${pct.toStringAsFixed(pct >= 10 || pct == 0 ? 0 : 1)}%',
+            '${segment.label}\n${formatCount(visits)} visit${visits == 1 ? '' : 's'} · ${pct.toStringAsFixed(pct >= 10 || pct == 0 ? 0 : 1)}%',
             textAlign: TextAlign.center,
             style: const TextStyle(
               color: Colors.white,
@@ -239,7 +240,7 @@ class _GovernorDonutChartState extends State<GovernorDonutChart> {
                 Expanded(
                   child: Text(
                     widget.showCounts
-                        ? '${s.label} · ${s.value.round()}'
+                        ? '${s.label} · ${formatCount(s.value)}'
                         : s.label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,

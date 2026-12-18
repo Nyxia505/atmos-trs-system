@@ -1,4 +1,5 @@
 import 'package:atmos_trs_system/features/governor/theme/governor_dashboard_tokens.dart';
+import 'package:atmos_trs_system/utils/format_count.dart';
 import 'package:atmos_trs_system/widgets/chart_transition.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
@@ -102,7 +103,7 @@ class GovernorAgeBarChart extends StatelessWidget {
             getTooltipColor: (_) => GovernorDashboardTokens.text,
             getTooltipItem: (group, groupIndex, rod, rodIndex) {
               return BarTooltipItem(
-                '${rod.toY.toStringAsFixed(0)}',
+                formatCount(rod.toY),
                 const TextStyle(
                   color: Colors.white,
                   fontWeight: FontWeight.w700,

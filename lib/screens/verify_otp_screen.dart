@@ -29,6 +29,7 @@ import 'package:atmos_trs_system/services/lgu_registration_service.dart';
 import 'package:atmos_trs_system/services/registration_completion_service.dart';
 import 'package:atmos_trs_system/services/registration_rollback_service.dart';
 import 'package:atmos_trs_system/services/user_directory_service.dart';
+import 'package:atmos_trs_system/services/username_registry_service.dart';
 import 'package:atmos_trs_system/utils/email_utils.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -51,6 +52,7 @@ class _VerifyOtpScreenState extends State<VerifyOtpScreen> {
   final List<FocusNode> _digitFocusNodes = [];
   bool _submitting = false;
   bool _resending = false;
+  bool _changingEmail = false;
   bool _checkingEmailVerified = false;
   bool _autoResendAttempted = false;
   bool _forceResendOnEntry = false;
@@ -58,6 +60,7 @@ class _VerifyOtpScreenState extends State<VerifyOtpScreen> {
   bool _emailDeliveryFailed = false;
   String? _statusBanner;
   int _cooldown = 0;
+  int _cooldownGen = 0;
   /// Seconds remaining until the active OTP expires (null = unknown / none).
   int? _expirySecondsLeft;
   Timer? _expiryTicker;
@@ -733,6 +736,11 @@ class _VerifyOtpScreenState extends State<VerifyOtpScreen> {
         await user.getIdToken(true);
       } catch (_) {}
 
+      if (!await _establishmentLoginEmailMatchesPending(user)) {
+        if (mounted) setState(() => _submitting = false);
+        return;
+      }
+
       if (firebaseEmailVerified) {
         final confirmed = await AuthService.reloadAndCheckEmailVerified()
             .timeout(const Duration(seconds: 12));
@@ -1027,6 +1035,7 @@ class _VerifyOtpScreenState extends State<VerifyOtpScreen> {
   Future<bool> _resend({
     bool isAuto = false,
     bool showDeliverySnack = true,
+    bool sendFirebaseLink = true,
   }) async {
     if (!isAuto && _cooldown > 0) return false;
 
@@ -1130,13 +1139,15 @@ class _VerifyOtpScreenState extends State<VerifyOtpScreen> {
       final otp = OtpService.generateSixDigitOtp();
       await OtpService.saveOtp(uid: user.uid, email: email, otp: otp);
       debugPrint('[OTP] resend: saved new code to Firestore for uid=${user.uid}');
-      unawaited(() async {
-        try {
-          await AuthService.sendEmailVerification();
-        } catch (e, st) {
-          debugPrint('[OTP] Firebase verification email: $e\n$st');
-        }
-      }());
+      if (sendFirebaseLink) {
+        unawaited(() async {
+          try {
+            await AuthService.sendEmailVerification();
+          } catch (e, st) {
+            debugPrint('[OTP] Firebase verification email: $e\n$st');
+          }
+        }());
+      }
 
       final pending = PendingRegistrationCache.forUid(user.uid);
       final estPending = PendingEstablishmentRegistrationCache.forUid(user.uid);
@@ -1245,10 +1256,11 @@ class _VerifyOtpScreenState extends State<VerifyOtpScreen> {
   }
 
   void _startCooldown(int seconds) {
+    final gen = ++_cooldownGen;
     setState(() => _cooldown = seconds);
     Future.doWhile(() async {
       await Future<void>.delayed(const Duration(seconds: 1));
-      if (!mounted) return false;
+      if (!mounted || gen != _cooldownGen) return false;
       setState(() => _cooldown = _cooldown - 1);
       return _cooldown > 0;
     });
@@ -1262,6 +1274,317 @@ class _VerifyOtpScreenState extends State<VerifyOtpScreen> {
         behavior: SnackBarBehavior.floating,
       ),
     );
+  }
+
+  /// Establishment signup already created the Auth user and stored the rest of
+  /// the form. Correcting a mistyped email happens here so they do not restart.
+  Future<void> _onEditEstablishmentEmail() async {
+    if (_changingEmail || _submitting || _resending || _checkingEmailVerified) {
+      return;
+    }
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      _snack('Session expired. Please log in again.', isError: true);
+      return;
+    }
+    await PendingEstablishmentRegistrationCache.hydrate();
+    final pending = PendingEstablishmentRegistrationCache.forUid(user.uid);
+    if (pending == null) {
+      _snack(
+        'Registration details were not found. Sign in again to continue.',
+        isError: true,
+      );
+      return;
+    }
+
+    if (!mounted) return;
+    final currentEmail = _deliveryEmailFor(user);
+    final edited = await _askEstablishmentEmailEdit(currentEmail);
+    if (edited == null || !mounted) return;
+
+    final newEmail = normalizeEmail(edited.email);
+    if (!isValidEmailFormat(newEmail)) {
+      _snack('Enter a valid email address.', isError: true);
+      return;
+    }
+    if (newEmail == normalizeEmail(currentEmail)) {
+      _snack('That is already the email on this signup.', isError: true);
+      return;
+    }
+
+    setState(() => _changingEmail = true);
+    try {
+      // Login email can lag behind the address shown on this screen when a
+      // confirmation link has not been tapped yet. Reauth must use Auth's email.
+      final loginEmail = normalizeEmail(
+        user.email ??
+            (pending.authEmail.isNotEmpty ? pending.authEmail : currentEmail),
+      );
+      final credential = EmailAuthProvider.credential(
+        email: loginEmail.isNotEmpty ? loginEmail : currentEmail,
+        password: edited.password,
+      );
+      await user.reauthenticateWithCredential(credential);
+
+      var applied = false;
+      try {
+        // Immediate swap while the account is still unverified. Newer Firebase
+        // projects reject this and require the confirmation-link flow below.
+        // ignore: deprecated_member_use
+        await user.updateEmail(newEmail);
+        await user.reload();
+        applied = normalizeEmail(
+              FirebaseAuth.instance.currentUser?.email ?? '',
+            ) ==
+            newEmail;
+      } on FirebaseAuthException catch (e) {
+        if (!_shouldFallbackEmailChange(e)) rethrow;
+      }
+      if (!applied) {
+        await user.verifyBeforeUpdateEmail(newEmail);
+        try {
+          await user.reload();
+        } catch (_) {}
+        applied = normalizeEmail(
+              FirebaseAuth.instance.currentUser?.email ?? '',
+            ) ==
+            newEmail;
+      }
+
+      final userData = Map<String, dynamic>.from(pending.userData);
+      final establishmentData =
+          Map<String, dynamic>.from(pending.establishmentData);
+      userData['email'] = newEmail;
+      establishmentData['email'] = newEmail;
+      await PendingEstablishmentRegistrationCache.save(
+        PendingEstablishmentRegistration(
+          uid: pending.uid,
+          contactEmail: newEmail,
+          authEmail: newEmail,
+          userData: userData,
+          establishmentData: establishmentData,
+        ),
+      );
+
+      final username =
+          (userData['username'] ?? establishmentData['username'] ?? '')
+              .toString()
+              .trim();
+      if (username.isNotEmpty) {
+        try {
+          await UsernameRegistryService.claim(
+            username: username,
+            uid: pending.uid,
+            email: newEmail,
+          );
+        } catch (e) {
+          debugPrint('[OTP] username email sync (non-fatal): $e');
+        }
+      }
+
+      final fromForm =
+          (userData['municipalityId'] ?? '').toString().trim();
+      final municipalityId = fromForm.isNotEmpty
+          ? fromForm
+          : await SessionStorage.getStoredMunicipalityId();
+      try {
+        await SessionStorage.saveSession(
+          pending.uid,
+          role: UserRole.tourismEstablishment,
+          email: newEmail,
+          municipalityId: municipalityId,
+        );
+      } catch (e) {
+        debugPrint('[OTP] session email update (non-fatal): $e');
+      }
+
+      if (!mounted) return;
+      _cooldownGen++;
+      setState(() {
+        _contactEmail = newEmail;
+        _cooldown = 0;
+        _emailDeliveryFailed = false;
+        _otpController.clear();
+        for (final box in _digitControllers) {
+          box.clear();
+        }
+        _statusBanner = applied
+            ? null
+            : 'Open $newEmail and tap the confirmation link so your login email updates. A new 6-digit code is on its way to that inbox.';
+      });
+
+      await _resend(
+        showDeliverySnack: applied,
+        sendFirebaseLink: applied,
+      );
+      if (!mounted) return;
+      if (!applied) {
+        _snack(
+          'Check $newEmail. Tap the confirmation link, then enter the new code.',
+          isError: false,
+        );
+      }
+    } on FirebaseAuthException catch (e) {
+      if (mounted) _snack(_emailChangeError(e), isError: true);
+    } catch (e) {
+      if (mounted) _snack('Could not update email: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _changingEmail = false);
+    }
+  }
+
+  bool _shouldFallbackEmailChange(FirebaseAuthException e) {
+    return e.code == 'operation-not-allowed' || e.code == 'unimplemented';
+  }
+
+  String _emailChangeError(FirebaseAuthException e) {
+    switch (e.code) {
+      case 'wrong-password':
+      case 'invalid-credential':
+      case 'invalid-login-credentials':
+        return 'Wrong password. Enter the password you used to sign up.';
+      case 'email-already-in-use':
+        return 'That email is already registered. Use a different email.';
+      case 'invalid-email':
+        return 'Enter a valid email address.';
+      case 'requires-recent-login':
+        return 'Enter your signup password again, then save the new email.';
+      case 'too-many-requests':
+        return 'Too many attempts. Wait a minute, then try again.';
+      case 'network-request-failed':
+        return 'Network error. Check your connection and try again.';
+      default:
+        final raw = e.message?.trim();
+        if (raw != null && raw.isNotEmpty) return raw;
+        return 'Could not update email (${e.code}).';
+    }
+  }
+
+  /// Blocks finish when the login email is still the old one (confirmation
+  /// link not tapped yet). A matching pair is the normal signup path.
+  Future<bool> _establishmentLoginEmailMatchesPending(User user) async {
+    if (!_isEstablishmentFlow) return true;
+    final pending = PendingEstablishmentRegistrationCache.forUid(user.uid);
+    if (pending == null) return true;
+    final wanted = normalizeEmail(pending.authEmail);
+    if (wanted.isEmpty) return true;
+    var actual = normalizeEmail(
+      FirebaseAuth.instance.currentUser?.email ?? user.email ?? '',
+    );
+    if (actual == wanted) return true;
+    try {
+      await user.reload();
+    } catch (_) {}
+    actual = normalizeEmail(FirebaseAuth.instance.currentUser?.email ?? '');
+    if (actual == wanted) return true;
+    if (mounted) {
+      _snack(
+        'Open $wanted and tap the confirmation link so your login email updates, then try again.',
+        isError: true,
+      );
+    }
+    return false;
+  }
+
+  Future<({String email, String password})?> _askEstablishmentEmailEdit(
+    String currentEmail,
+  ) {
+    final emailController = TextEditingController(text: currentEmail);
+    final passwordController = TextEditingController();
+    final formKey = GlobalKey<FormState>();
+    var obscure = true;
+    return showDialog<({String email, String password})>(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setLocal) {
+            return AlertDialog(
+              title: const Text('Edit email'),
+              content: Form(
+                key: formKey,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'We will send a new verification to this address. '
+                      'The rest of your establishment registration stays as you entered it.',
+                    ),
+                    const SizedBox(height: 16),
+                    TextFormField(
+                      controller: emailController,
+                      keyboardType: TextInputType.emailAddress,
+                      autofocus: true,
+                      autocorrect: false,
+                      decoration: const InputDecoration(
+                        labelText: 'Email',
+                        hintText: 'name@gmail.com',
+                      ),
+                      validator: (v) {
+                        if (v == null || v.trim().isEmpty) {
+                          return 'Enter an email address.';
+                        }
+                        if (!isValidEmailFormat(v)) {
+                          return 'Enter a valid email address.';
+                        }
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: passwordController,
+                      obscureText: obscure,
+                      decoration: InputDecoration(
+                        labelText: 'Signup password',
+                        suffixIcon: IconButton(
+                          onPressed: () => setLocal(() => obscure = !obscure),
+                          icon: Icon(
+                            obscure
+                                ? Icons.visibility_outlined
+                                : Icons.visibility_off_outlined,
+                          ),
+                        ),
+                      ),
+                      validator: (v) {
+                        if (v == null || v.isEmpty) {
+                          return 'Enter the password you used to sign up.';
+                        }
+                        return null;
+                      },
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: _verifyOrange,
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: () {
+                    if (formKey.currentState?.validate() != true) return;
+                    Navigator.pop(ctx, (
+                      email: emailController.text,
+                      password: passwordController.text,
+                    ));
+                  },
+                  child: const Text('Save & resend'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    ).whenComplete(() {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        emailController.dispose();
+        passwordController.dispose();
+      });
+    });
   }
 
   Future<void> _onEditSignupDetails() async {
@@ -1347,8 +1670,10 @@ class _VerifyOtpScreenState extends State<VerifyOtpScreen> {
         await _onEditSignupDetails();
       },
       child: Scaffold(
+        backgroundColor: const Color(0xFFFFF7ED),
         resizeToAvoidBottomInset: true,
         body: Stack(
+          fit: StackFit.expand,
           children: [
             const Positioned.fill(child: _OtpGradientBackdrop()),
             SafeArea(
@@ -1356,33 +1681,36 @@ class _VerifyOtpScreenState extends State<VerifyOtpScreen> {
                 builder: (context, constraints) {
                   const verticalPad = 28.0;
                   final horizontalPad = width < 400 ? 16.0 : 24.0;
-                  return SingleChildScrollView(
-                    keyboardDismissBehavior:
-                        ScrollViewKeyboardDismissBehavior.onDrag,
-                    padding: EdgeInsets.fromLTRB(
-                      horizontalPad,
-                      verticalPad,
-                      horizontalPad,
-                      verticalPad,
-                    ),
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(
-                        minHeight: math.max(
-                          0,
-                          constraints.maxHeight - (verticalPad * 2),
+                  return SizedBox(
+                    width: constraints.maxWidth.isFinite
+                        ? constraints.maxWidth
+                        : null,
+                    height: constraints.maxHeight.isFinite
+                        ? constraints.maxHeight
+                        : null,
+                    child: Align(
+                      alignment: Alignment.topCenter,
+                      child: SingleChildScrollView(
+                        keyboardDismissBehavior:
+                            ScrollViewKeyboardDismissBehavior.onDrag,
+                        padding: EdgeInsets.fromLTRB(
+                          horizontalPad,
+                          verticalPad,
+                          horizontalPad,
+                          verticalPad,
                         ),
-                        maxWidth: cardMaxWidth,
-                      ),
-                      child: Center(
-                        child: _OtpGlassCard(
-                          child: verified
-                              ? _buildVerifiedView(width)
-                              : _buildPendingVerificationCard(
-                                  width: width,
-                                  emailText: emailText,
-                                  masked: masked,
-                                  hasPendingSignup: hasPendingSignup,
-                                ),
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(maxWidth: cardMaxWidth),
+                          child: _OtpGlassCard(
+                            child: verified
+                                ? _buildVerifiedView(width)
+                                : _buildPendingVerificationCard(
+                                    width: width,
+                                    emailText: emailText,
+                                    masked: masked,
+                                    hasPendingSignup: hasPendingSignup,
+                                  ),
+                          ),
                         ),
                       ),
                     ),
@@ -1460,6 +1788,8 @@ class _VerifyOtpScreenState extends State<VerifyOtpScreen> {
                 child: Text(
                   displayEmail,
                   textAlign: TextAlign.left,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     fontSize: 14.5,
                     fontWeight: FontWeight.w700,
@@ -1467,9 +1797,44 @@ class _VerifyOtpScreenState extends State<VerifyOtpScreen> {
                   ),
                 ),
               ),
+              if (_isEstablishmentFlow)
+                TextButton(
+                  onPressed: (_changingEmail ||
+                          _submitting ||
+                          _resending ||
+                          _checkingEmailVerified)
+                      ? null
+                      : _onEditEstablishmentEmail,
+                  style: TextButton.styleFrom(
+                    foregroundColor: _verifyOrange,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: Text(
+                    _changingEmail ? 'Saving…' : 'Edit',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 13.5,
+                    ),
+                  ),
+                ),
             ],
           ),
         ),
+        if (_isEstablishmentFlow) ...[
+          const SizedBox(height: 8),
+          const Text(
+            'Wrong email? Tap Edit. You do not have to start signup again.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 12.5,
+              height: 1.35,
+              color: _textMuted,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
         if (_isEstablishmentFlow || _isLguFlow) ...[
           const SizedBox(height: 14),
           _buildVerificationSteps(),
@@ -2303,10 +2668,20 @@ class _VerifyOtpScreenState extends State<VerifyOtpScreen> {
           .timeout(const Duration(seconds: 12));
       if (!mounted) return;
       if (!verified) {
+        final pending = PendingEstablishmentRegistrationCache.forUid(user.uid);
+        final wanted = normalizeEmail(pending?.authEmail ?? '');
+        final actual = normalizeEmail(
+          FirebaseAuth.instance.currentUser?.email ?? user.email ?? '',
+        );
         _snack(
-          _isEstablishmentFlow
-              ? 'Email is still unverified. Open the ATMOS TRS message in your Inbox, tap the verification link (or enter the 6-digit code), then try again.'
-              : 'Firebase still shows this email as unverified. Open the verification message, then try again, or enter the 6-digit code.',
+          _isEstablishmentFlow &&
+                  wanted.isNotEmpty &&
+                  actual.isNotEmpty &&
+                  wanted != actual
+              ? 'Open $wanted and tap the confirmation link so your login email updates, then try again.'
+              : _isEstablishmentFlow
+                  ? 'Email is still unverified. Open the ATMOS TRS message in your Inbox, tap the verification link (or enter the 6-digit code), then try again.'
+                  : 'Firebase still shows this email as unverified. Open the verification message, then try again, or enter the 6-digit code.',
           isError: true,
         );
         return;

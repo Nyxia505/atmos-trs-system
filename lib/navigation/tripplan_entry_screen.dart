@@ -1,4 +1,4 @@
-import 'dart:async' show unawaited;
+import 'dart:async' show StreamSubscription, unawaited;
 
 import 'package:atmos_trs_system/config/module_shell_prefs.dart';
 import 'package:atmos_trs_system/config/session_storage.dart';
@@ -8,12 +8,14 @@ import 'package:atmos_trs_system/navigation/post_logout_navigation.dart';
 import 'package:atmos_trs_system/navigation/shared_module_logout.dart';
 import 'package:atmos_trs_system/models/tourist_spot.dart';
 import 'package:atmos_trs_system/screens/vr_webview_screen.dart';
+import 'package:atmos_trs_system/services/establishment_approval_service.dart';
 import 'package:atmos_trs_system/services/user_directory_service.dart';
 import 'package:atmos_trs_system/widgets/lgu_debug_data_dialogs.dart';
 import 'package:atmos_trs_system/widgets/optaca_alerts_quality_panel.dart';
 import 'package:atmos_trs_system/widgets/optaca_accounts_panel.dart';
 import 'package:atmos_trs_system/widgets/optaca_establishment_review_panel.dart';
 import 'package:atmos_trs_system/utils/dot_report_entity_scope.dart';
+import 'package:atmos_trs_system/widgets/office_events_board.dart';
 import 'package:atmos_trs_system/widgets/optaca_portal_dot_reports.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -50,6 +52,7 @@ class TripPlanEntryScreen extends StatefulWidget {
 
 class _TripPlanEntryScreenState extends State<TripPlanEntryScreen> {
   bool _ready = false;
+  StreamSubscription<List<EstablishmentRegistryEntry>>? _pendingEstSub;
 
   @override
   void initState() {
@@ -64,6 +67,7 @@ class _TripPlanEntryScreenState extends State<TripPlanEntryScreen> {
         return true;
       };
       _bindOfficialDotReports();
+      TripPlanHostBridge.eventsPostsPage = (_) => const OfficeEventsBoard();
       TripPlanHostBridge.openDebugDataHub = (ctx) {
         LguDebugDataDialogs.openHub(
           context: ctx,
@@ -137,6 +141,7 @@ class _TripPlanEntryScreenState extends State<TripPlanEntryScreen> {
         (context) => const OptacaAccountsPanel();
     TripPlanHostBridge.establishmentReviewPanel =
         (context) => const OptacaEstablishmentReviewPanel();
+    if (widget.adminDashboard) _watchPendingEstablishmentApprovals();
     unawaited(_bootstrap());
   }
 
@@ -161,8 +166,25 @@ class _TripPlanEntryScreenState extends State<TripPlanEntryScreen> {
         );
   }
 
+  void _watchPendingEstablishmentApprovals() {
+    _pendingEstSub?.cancel();
+    _pendingEstSub = EstablishmentApprovalService.watchAll().listen(
+      (entries) {
+        final waiting = entries.where((e) => e.isPending).length;
+        if (TripPlanHostBridge.pendingEstablishmentApprovals.value != waiting) {
+          TripPlanHostBridge.pendingEstablishmentApprovals.value = waiting;
+        }
+      },
+      onError: (Object e) {
+        debugPrint('[OPTACA] pending establishment badge: $e');
+      },
+    );
+  }
+
   @override
   void dispose() {
+    _pendingEstSub?.cancel();
+    TripPlanHostBridge.pendingEstablishmentApprovals.value = 0;
     TripPlanHostBridge.embeddedInAtmos = false;
     TripPlanHostBridge.openDebugDataHub = null;
     TripPlanHostBridge.onSignedOut = null;
@@ -175,6 +197,7 @@ class _TripPlanEntryScreenState extends State<TripPlanEntryScreen> {
     TripPlanHostBridge.alertsQualityPanel = null;
     TripPlanHostBridge.lguAccountManagementPanel = null;
     TripPlanHostBridge.establishmentReviewPanel = null;
+    TripPlanHostBridge.eventsPostsPage = null;
     TripPlanHostBridge.isHostCatalogAdmin = null;
     super.dispose();
   }

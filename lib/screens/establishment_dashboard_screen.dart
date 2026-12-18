@@ -54,6 +54,7 @@ class _EstablishmentDashboardScreenState
   String _status = 'pending';
   String _municipality = '';
   String _municipalityId = '';
+  String _barangay = '';
   int _roomCount = 0;
   List<String> _roomLabels = const [];
   String _aeType = '';
@@ -232,6 +233,7 @@ class _EstablishmentDashboardScreenState
         _municipality =
             (user['municipality'] ?? est['municipality'] ?? '').toString();
         _municipalityId = municipalityId;
+        _barangay = (est['barangay'] ?? user['barangay'] ?? '').toString();
         _roomCount = roomCount;
         _roomLabels = roomLabels;
         _aeType = aeType;
@@ -1140,6 +1142,7 @@ class _EstablishmentDashboardScreenState
                 kind: DotReportEntityKind.establishment,
                 municipalityId: _municipalityId,
                 municipalityName: _municipality,
+                barangay: _barangay,
               ),
               allowedFormIds: _reportFormIds,
             ),

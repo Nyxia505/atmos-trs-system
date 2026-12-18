@@ -49,6 +49,7 @@ class _EstablishmentSignupScreenState extends State<EstablishmentSignupScreen> {
   final _ownerNameController = TextEditingController();
   final _businessPermitNoController = TextEditingController();
   final _contactController = TextEditingController();
+  final _facebookController = TextEditingController();
   final _emailController = TextEditingController();
   final _usernameController = TextEditingController();
   final _passwordController = TextEditingController();
@@ -56,6 +57,7 @@ class _EstablishmentSignupScreenState extends State<EstablishmentSignupScreen> {
   final _ownerNameFocus = FocusNode();
   final _businessPermitNoFocus = FocusNode();
   final _contactFocus = FocusNode();
+  final _facebookFocus = FocusNode();
   final _emailFocus = FocusNode();
   final _usernameFocus = FocusNode();
   final _passwordFocus = FocusNode();
@@ -164,6 +166,7 @@ class _EstablishmentSignupScreenState extends State<EstablishmentSignupScreen> {
     _ownerNameController.dispose();
     _businessPermitNoController.dispose();
     _contactController.dispose();
+    _facebookController.dispose();
     _emailController.dispose();
     _usernameController.dispose();
     _passwordController.dispose();
@@ -171,6 +174,7 @@ class _EstablishmentSignupScreenState extends State<EstablishmentSignupScreen> {
     _ownerNameFocus.dispose();
     _businessPermitNoFocus.dispose();
     _contactFocus.dispose();
+    _facebookFocus.dispose();
     _emailFocus.dispose();
     _usernameFocus.dispose();
     _passwordFocus.dispose();
@@ -685,6 +689,7 @@ class _EstablishmentSignupScreenState extends State<EstablishmentSignupScreen> {
       _contactDialCode,
       _contactController.text,
     );
+    final facebookPage = _facebookController.text.trim();
 
     setState(() {
       _submitting = true;
@@ -833,6 +838,7 @@ class _EstablishmentSignupScreenState extends State<EstablishmentSignupScreen> {
         'barangay': _barangay,
         'username': username,
         'contactNumber': contact,
+        'facebookPage': facebookPage,
         'category': _category,
         if (_categoryPendingReview) ...{
           'categoryPendingReview': true,
@@ -865,6 +871,7 @@ class _EstablishmentSignupScreenState extends State<EstablishmentSignupScreen> {
         },
         'ownerName': ownerName,
         'contactNumber': contact,
+        'facebookPage': facebookPage,
         'email': email,
         'username': username,
         'municipality': _municipality,
@@ -1500,7 +1507,7 @@ class _EstablishmentSignupScreenState extends State<EstablishmentSignupScreen> {
             keyboardType: TextInputType.emailAddress,
             autocorrect: false,
             textInputAction: TextInputAction.next,
-            onFieldSubmitted: (_) => _usernameFocus.requestFocus(),
+            onFieldSubmitted: (_) => _facebookFocus.requestFocus(),
             decoration: _dec(
               hint: 'Enter your email',
               icon: Icons.email,
@@ -1516,6 +1523,54 @@ class _EstablishmentSignupScreenState extends State<EstablishmentSignupScreen> {
                 child: Text(
                   'Use your real email. A verification code will be sent before '
                   'your account is activated.',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    height: 1.35,
+                    color: _isDesktopGlass
+                        ? Colors.white.withValues(alpha: 0.9)
+                        : const Color(0xFF78716C),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              _fieldLabel('Facebook Page'),
+              TextFormField(
+                controller: _facebookController,
+                focusNode: _facebookFocus,
+                style: _fieldTextStyle,
+                cursorColor:
+                    _isDesktopGlass ? Colors.white : AppTheme.brandOrange,
+                keyboardType: TextInputType.url,
+                autocorrect: false,
+                textInputAction: TextInputAction.next,
+                onFieldSubmitted: (_) => _usernameFocus.requestFocus(),
+                decoration: _dec(
+                  hint: 'facebook.com/yourpage',
+                  icon: Icons.facebook,
+                ),
+                validator: (v) {
+                  final t = (v ?? '').trim();
+                  if (t.isEmpty) return null;
+                  if (t.length > 300) {
+                    return 'Facebook page link is too long.';
+                  }
+                  final lower = t.toLowerCase();
+                  final hasWeb = t.contains('://') || t.contains('.');
+                  final isFacebook = lower.contains('facebook.com') ||
+                      lower.contains('fb.com') ||
+                      lower.contains('fb.me') ||
+                      !hasWeb;
+                  if (!isFacebook) {
+                    return 'Enter a Facebook page link or page name.';
+                  }
+                  return null;
+                },
+              ),
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  'Optional. Page link or name, for example facebook.com/yourpage.',
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,

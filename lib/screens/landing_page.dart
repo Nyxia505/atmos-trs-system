@@ -2477,7 +2477,10 @@ class _LandingPageState extends State<LandingPage> {
   }
 
   void _onExperienceCardTap(int index) {
-    final preview = index == 0 ? _vrTourPreview : _tripPlannerPreview;
+    final preview = switch (index) {
+      0 => _vrTourPreview,
+      _ => _tripPlannerPreview,
+    };
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     showGeneralDialog<void>(
       context: context,
@@ -3154,16 +3157,21 @@ class _LandingPageState extends State<LandingPage> {
   }
 
   Widget _experiencePhone({required int index, required double height}) {
-    final asset = index == 0
-        ? 'assets/mockup/vr tour.png'
-        : 'assets/mockup/Trip planner.png';
+    final asset = switch (index) {
+      0 => 'assets/mockup/vr tour.png',
+      _ => 'assets/mockup/Trip planner.png',
+    };
+    final aspect = switch (index) {
+      0 => 878 / 1791,
+      _ => 851 / 1848,
+    };
     return _ExperienceEntrance(
       delay: Duration(milliseconds: 80 + index * 90),
       child: _ExperiencePhoneMotion(
         asset: asset,
         height: height,
         framed: false,
-        aspect: index == 0 ? 878 / 1791 : 851 / 1848,
+        aspect: aspect,
         motionIndex: index,
         onTap: () => _onExperienceCardTap(index),
       ),
@@ -4122,17 +4130,19 @@ class _LandingPageState extends State<LandingPage> {
             liveUnavailable: _registeredTouristsFailed,
           ),
           LandingAboutStat(
-            value: _formatStatCount(_publicStats?.touristSpots),
+            value: _formatStatCount(
+              _touristSpots ?? _publicStats?.touristSpots,
+            ),
             label: 'Tourist Spots',
             icon: Icons.place_rounded,
           ),
-          const LandingAboutStat(
-            value: '17',
+          LandingAboutStat(
+            value: '${getMisamisOccidentalMunicipalities().length}',
             label: 'Cities & Municipalities',
             icon: Icons.location_city_rounded,
           ),
-          const LandingAboutStat(
-            value: '7',
+          LandingAboutStat(
+            value: _formatStatCount(_vrTours ?? _publicStats?.vrTours),
             label: 'VR Tours',
             icon: Icons.vrpano_rounded,
           ),
@@ -5463,7 +5473,7 @@ class _LandingFaqAccordionState extends State<_LandingFaqAccordion> {
   static const Color _muted = Color(0xFF64748B);
   static const Color _border = Color(0xFFEEF1F5);
 
-  int? _expandedIndex = 0;
+  int? _expandedIndex;
 
   @override
   Widget build(BuildContext context) {

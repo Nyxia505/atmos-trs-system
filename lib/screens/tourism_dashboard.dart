@@ -1453,13 +1453,26 @@ class _LguDashboardState extends State<LguDashboard>
       return 'Unknown';
     }
 
-    final now = DateTime.now();
-    final diff = now.difference(date);
-
-    if (diff.inMinutes < 1) return 'Just now';
-    if (diff.inMinutes < 60) return '${diff.inMinutes} min ago';
-    if (diff.inHours < 24) return '${diff.inHours} hours ago';
-    return '${diff.inDays} days ago';
+    final wall = manilaWallClock(date);
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    final h24 = wall.hour;
+    final period = h24 >= 12 ? 'PM' : 'AM';
+    final h12 = h24 == 0 ? 12 : (h24 > 12 ? h24 - 12 : h24);
+    final min = wall.minute.toString().padLeft(2, '0');
+    return '${months[wall.month - 1]} ${wall.day}, ${wall.year} · $h12:$min $period';
   }
 
   /// Separate date / time (Governor portal parity).
@@ -1830,15 +1843,20 @@ class _LguDashboardState extends State<LguDashboard>
 
   /// One table row per person who has an account. A group scan is stored as
   /// one document (visitor headcount includes everyone); companions without
-  /// the app stay on the leader's row.
+  /// the app stay on the leader's row. Members who would show the same
+  /// tourist ID (both `MO-PENDING`, or the same uid twice) stay on one row.
   List<Map<String, dynamic>> _expandGroupVisitRows(
     List<Map<String, dynamic>> checkIns,
   ) {
     final out = <Map<String, dynamic>>[];
     for (final c in checkIns) {
-      final members = _groupMemberMaps(c)
-          .where((m) => (m['uid']?.toString().trim() ?? '').isNotEmpty)
-          .toList();
+      final byUid = <String, Map<String, dynamic>>{};
+      for (final member in _groupMemberMaps(c)) {
+        final uid = member['uid']?.toString().trim() ?? '';
+        if (uid.isEmpty) continue;
+        byUid.putIfAbsent(uid, () => member);
+      }
+      final members = byUid.values.toList(growable: false);
       if (members.length < 2) {
         out.add(c);
         continue;
@@ -1850,9 +1868,11 @@ class _LguDashboardState extends State<LguDashboard>
       final companions = companionRaw is num
           ? (companionRaw < 0 ? 0 : companionRaw.round())
           : (party - members.length).clamp(0, 1000);
+      final built = <Map<String, dynamic>>[];
       for (final member in members) {
         final uid = member['uid'].toString().trim();
-        final isLeader = uid == leaderUid || (leaderUid.isEmpty && uid == c['userId']);
+        final isLeader =
+            uid == leaderUid || (leaderUid.isEmpty && uid == c['userId']);
         final row = Map<String, dynamic>.from(c);
         row.remove('touristProfile');
         row.remove('profilePhotoUrl');
@@ -1872,8 +1892,31 @@ class _LguDashboardState extends State<LguDashboard>
         final visitors = 1 + (isLeader ? companions : 0);
         row['partySize'] = visitors;
         row['visitorCount'] = visitors;
-        out.add(_enrichCheckInWithTouristProfile(row));
+        built.add(_enrichCheckInWithTouristProfile(row));
       }
+
+      // Same scan, same displayed ID → one row. Headcount is added back so
+      // the party total does not drop when two pending members collapse.
+      final byDisplay = <String, Map<String, dynamic>>{};
+      for (final row in built) {
+        final key = _displayTouristIdFromCheckIn(row);
+        final existing = byDisplay[key];
+        if (existing == null) {
+          byDisplay[key] = row;
+          continue;
+        }
+        final merged = Map<String, dynamic>.from(existing);
+        final visitors =
+            checkInVisitorCount(existing) + checkInVisitorCount(row);
+        merged['partySize'] = visitors;
+        merged['visitorCount'] = visitors;
+        byDisplay[key] = merged;
+      }
+      if (byDisplay.length < 2) {
+        out.add(c);
+        continue;
+      }
+      out.addAll(byDisplay.values);
     }
     return out;
   }
@@ -4736,10 +4779,14 @@ class _LguDashboardState extends State<LguDashboard>
     final capped = _checkIns.length >= _qrCheckInFetchLimit
         ? ' · latest $_qrCheckInFetchLimit'
         : '';
-    final headline = visible.visitors == visible.checkIns
-        ? '${visible.checkIns} of ${loaded.checkIns} check-ins$capped'
-        : '${visible.visitors} of ${loaded.visitors} visitors · '
-            '${visible.checkIns}/${loaded.checkIns} check-ins$capped';
+    final showingAll = visible.visitors == loaded.visitors &&
+        visible.checkIns == loaded.checkIns;
+    final headline = showingAll
+        ? '${visible.summaryLine}$capped'
+        : visible.visitors == visible.checkIns
+            ? '${visible.checkIns} of ${loaded.checkIns} check-ins$capped'
+            : '${visible.visitors} of ${loaded.visitors} visitors · '
+                '${visible.checkIns}/${loaded.checkIns} check-ins$capped';
 
     return SizedBox(
       width: double.infinity,
@@ -4962,7 +5009,7 @@ class _LguDashboardState extends State<LguDashboard>
       columns: const [
         AtmosTableColumn('Tourist ID', flex: 3, minWidth: 200),
         AtmosTableColumn('Location', flex: 3, minWidth: 160),
-        AtmosTableColumn('Time', flex: 2, minWidth: 140),
+        AtmosTableColumn('Date & time', flex: 2, minWidth: 188),
         AtmosTableColumn('Details', minWidth: 96, align: Alignment.center),
       ],
       rows: [
@@ -5108,22 +5155,18 @@ class _LguDashboardState extends State<LguDashboard>
     if (_isBackfillingSpotQr) return;
     setState(() => _isBackfillingSpotQr = true);
     try {
-      // Non-destructive: seed missing defaults + backfill QR/images.
-      // Do NOT call enforceCanonicalSpotDocuments() here — that deletes
-      // LGU-created spots (e.g. Ambak-Ambak Falls) on refresh.
+      // QR and images only. Do not recreate missing default spots — an LGU
+      // delete must stay gone after refresh.
       final result = await TouristSpotsFirestoreService.syncAllSpotQrData();
       if (!mounted || !showSnack) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            (result.created == 0 &&
-                    result.backfilled == 0 &&
-                    result.imagesUpdated == 0)
+            (result.backfilled == 0 && result.imagesUpdated == 0)
                 ? 'No spot changes needed (or you may be offline).'
-                : 'Sync complete: ${result.created} seed spot(s), '
-                      '${result.backfilled} QR field(s), '
+                : 'Sync complete: ${result.backfilled} QR field(s), '
                       '${result.imagesUpdated} image(s) saved to Firestore. '
-                      'Custom LGU spots were kept.',
+                      'Deleted spots were not restored.',
           ),
           backgroundColor: _primaryOrange,
           behavior: SnackBarBehavior.floating,

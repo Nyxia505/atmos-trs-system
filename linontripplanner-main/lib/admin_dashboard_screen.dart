@@ -66,12 +66,15 @@ const _kGovernorNavItems = [
   (icon: Icons.route_outlined, label: 'Trip Planner Analytics'),
   (icon: Icons.grid_on_outlined, label: 'Matrix Fares'),
   (icon: Icons.campaign_outlined, label: 'Events & Announcements'),
-  (icon: Icons.storefront_outlined, label: 'Establishments'),
+  (icon: Icons.storefront_outlined, label: 'Establishments'), // index 9
   (icon: Icons.assessment_outlined, label: 'DOT Reports'),
   (icon: Icons.warning_amber_rounded, label: 'Alerts & Quality'),
   (icon: Icons.manage_accounts_rounded, label: 'LGU Account Management'),
   (icon: Icons.settings_outlined, label: 'Settings'),
 ];
+
+/// Sidebar index of Establishments — badge shows registrations awaiting OPTACA.
+const _kEstablishmentsNavIndex = 9;
 
 const _kNavSections = <({String? title, List<int> indices})>[
   (title: null, indices: [0]),
@@ -397,6 +400,36 @@ class _HoldInactiveChildState extends State<_HoldInactiveChild> {
   }
 }
 
+class _NavCountBadge extends StatelessWidget {
+  const _NavCountBadge({required this.count, required this.onLight});
+
+  final int count;
+  final bool onLight;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = count > 99 ? '99+' : '$count';
+    return Container(
+      constraints: const BoxConstraints(minWidth: 22, minHeight: 22),
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      decoration: BoxDecoration(
+        color: onLight ? OptacaAdminTheme.primary : Colors.white,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      alignment: Alignment.center,
+      child: Text(
+        label,
+        style: TextStyle(
+          color: onLight ? Colors.white : OptacaAdminTheme.primary,
+          fontSize: 11,
+          fontWeight: FontWeight.w800,
+          height: 1,
+        ),
+      ),
+    );
+  }
+}
+
 class _GovernorSidebar extends StatelessWidget {
   final int selectedIndex;
   final ValueChanged<int> onSelect;
@@ -653,15 +686,24 @@ class _GovernorSidebar extends StatelessWidget {
                 height: 1,
               ),
             ),
-          for (final index in section.indices) _navTile(index),
+          for (final index in section.indices)
+            index == _kEstablishmentsNavIndex
+                ? ValueListenableBuilder<int>(
+                    valueListenable:
+                        TripPlanHostBridge.pendingEstablishmentApprovals,
+                    builder: (context, waiting, _) =>
+                        _navTile(index, badgeCount: waiting),
+                  )
+                : _navTile(index),
         ],
       ],
     );
   }
 
-  Widget _navTile(int index) {
+  Widget _navTile(int index, {int badgeCount = 0}) {
     final item = _kGovernorNavItems[index];
     final selected = selectedIndex == index;
+    final showBadge = badgeCount > 0;
     const activeBg = Color(0xFFFFF6EC);
     final tile = Padding(
       padding: const EdgeInsets.only(bottom: 6),
@@ -698,12 +740,26 @@ class _GovernorSidebar extends StatelessWidget {
                   ? MainAxisAlignment.center
                   : MainAxisAlignment.start,
               children: [
-                Icon(
-                  item.icon,
-                  size: 20,
-                  color: selected
-                      ? OptacaAdminTheme.primary
-                      : Colors.white.withValues(alpha: 0.94),
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Icon(
+                      item.icon,
+                      size: 20,
+                      color: selected
+                          ? OptacaAdminTheme.primary
+                          : Colors.white.withValues(alpha: 0.94),
+                    ),
+                    if (collapsed && showBadge)
+                      Positioned(
+                        right: -10,
+                        top: -8,
+                        child: _NavCountBadge(
+                          count: badgeCount,
+                          onLight: selected,
+                        ),
+                      ),
+                  ],
                 ),
                 if (!collapsed) ...[
                   const SizedBox(width: 12),
@@ -724,6 +780,13 @@ class _GovernorSidebar extends StatelessWidget {
                       ),
                     ),
                   ),
+                  if (showBadge) ...[
+                    const SizedBox(width: 8),
+                    _NavCountBadge(
+                      count: badgeCount,
+                      onLight: selected,
+                    ),
+                  ],
                 ],
               ],
             ),
@@ -844,6 +907,8 @@ class _EventsAndAnnouncementsHost extends StatefulWidget {
 class _EventsAndAnnouncementsHostState extends State<_EventsAndAnnouncementsHost> {
   @override
   Widget build(BuildContext context) {
+    final hosted = TripPlanHostBridge.eventsPostsPage;
+    if (hosted != null) return hosted(context);
     return OptacaEventsPostsPage(onChanged: widget.onChanged);
   }
 }

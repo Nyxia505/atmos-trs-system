@@ -18,8 +18,7 @@ abstract final class GovernorDashboardTokens {
   /// Outer sidebar frame fallback (solid). Prefer [sidebarGradient].
   static const Color sidebarFrame = Color(0xFFF97316);
 
-  /// Dashboard header: runs left → right so its left edge starts on the same
-  /// light orange as the top of [sidebarGradient] (no seam where they meet).
+  /// Sidebar brand gradient. The header uses [headerFill] instead.
   static const LinearGradient headerGradient = LinearGradient(
     begin: Alignment.centerLeft,
     end: Alignment.centerRight,
@@ -30,6 +29,10 @@ abstract final class GovernorDashboardTokens {
     ],
     stops: [0.0, 0.55, 1.0],
   );
+
+  /// Solid header orange (the shade beside search and the profile chip).
+  /// Page titles on every Governor screen sit on this color.
+  static const Color headerFill = Color(0xFFF87115);
 
   /// Sidebar outer frame: runs top → bottom, same stops as [headerGradient].
   static const LinearGradient sidebarGradient = LinearGradient(
@@ -140,7 +143,6 @@ abstract final class GovernorDashboardTokens {
 
   static const Color genderMale = Color(0xFFEF4444);
   static const Color genderFemale = Color(0xFF3B82F6);
-  static const Color genderOther = Color(0xFF94A3B8);
   static const Color localVisitor = Color(0xFFF97316);
   static const Color foreignVisitor = Color(0xFF3B82F6);
 }

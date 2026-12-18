@@ -5,6 +5,7 @@ import 'package:archive/archive.dart';
 import 'package:excel/excel.dart';
 
 import 'package:atmos_trs_system/config/supabase_report_templates_config.dart';
+import 'package:atmos_trs_system/utils/dot_report_letterhead.dart';
 import 'package:atmos_trs_system/utils/dot_report_pdf_export.dart';
 import 'package:atmos_trs_system/utils/portal_summary_dot_report.dart';
 import 'package:trip_plan/services/reports/report_format.dart';
@@ -33,6 +34,7 @@ abstract final class PortalSummaryDotExport {
     required DateTime startDate,
     required DateTime endDate,
     DotPdfPaperSize paperSize = DotPdfPaperSize.a4,
+    DotReportLetterhead? letterhead,
   }) {
     final tables = PortalSummaryDotReport.previewTables(
       dataset,
@@ -51,6 +53,7 @@ abstract final class PortalSummaryDotExport {
       paperSize: paperSize,
       landscape: wide,
       paginateTables: true,
+      letterhead: letterhead,
     );
   }
 

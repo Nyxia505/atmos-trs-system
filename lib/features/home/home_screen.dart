@@ -958,6 +958,7 @@ class _HomeScreenState extends State<HomeScreen> {
     visits = await VisitRecordImageResolver.enrichAndPersist(
       visits,
       spots: _spotsForVisitImages,
+      persistVisits: true,
     );
     return visits;
   }
@@ -2100,6 +2101,7 @@ class _HomeScreenState extends State<HomeScreen> {
             local = await VisitRecordImageResolver.enrichAndPersist(
               local,
               spots: _spotsForVisitImages,
+              persistVisits: true,
             );
           }
           if (local.isNotEmpty && !closed) visitsNotifier.value = local;

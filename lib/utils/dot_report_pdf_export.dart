@@ -7,11 +7,14 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import 'package:atmos_trs_system/config/supabase_report_templates_config.dart';
+import 'package:atmos_trs_system/utils/dot_report_letterhead.dart';
 import 'package:atmos_trs_system/utils/dot_report_preview.dart';
 
 const _kFontRegularAsset = 'assets/fonts/noto_sans/NotoSans-Regular.ttf';
 const _kFontBoldAsset = 'assets/fonts/noto_sans/NotoSans-Bold.ttf';
 const _kLogoAsset = 'assets/images/asenso_misamis_occidental_circular_logo.png';
+const _kSealAsset = 'assets/images/misamis_occidental_official_seal.png';
+const _kTourismMarkAsset = 'assets/images/tourism logo.png';
 
 final _kAccent = PdfColor.fromHex('#EA580C');
 final _kAccentSoft = PdfColor.fromHex('#FFF7ED');
@@ -78,17 +81,30 @@ class DotPdfSignOff {
 
 /// Printed signatory line (e.g. CUS "Name of Tourism Officer" / "Mayor").
 class DotPdfSignatory {
-  const DotPdfSignatory({required this.role, this.name = ''});
+  const DotPdfSignatory({
+    required this.role,
+    this.name = '',
+    this.caption = '',
+    this.signaturePng,
+  });
 
   final String role;
 
   /// Blank prints an empty line to sign by hand.
   final String name;
+
+  /// e.g. "Prepared by". Empty keeps the older CUS line (name, then role).
+  final String caption;
+
+  /// Drawn signature printed above [name].
+  final Uint8List? signaturePng;
 }
 
 pw.Font? _cachedRegular;
 pw.Font? _cachedBold;
 pw.MemoryImage? _cachedLogo;
+pw.MemoryImage? _cachedSeal;
+pw.MemoryImage? _cachedTourismMark;
 
 Future<(pw.Font, pw.Font)?> _loadFonts() async {
   if (_cachedRegular != null && _cachedBold != null) {
@@ -107,10 +123,23 @@ Future<(pw.Font, pw.Font)?> _loadFonts() async {
 
 Future<pw.MemoryImage?> _loadLogo() async {
   if (_cachedLogo != null) return _cachedLogo;
+  return _cachedLogo = await _loadPdfImage(_kLogoAsset);
+}
+
+Future<pw.MemoryImage?> _loadSeal() async {
+  if (_cachedSeal != null) return _cachedSeal;
+  return _cachedSeal = await _loadPdfImage(_kSealAsset);
+}
+
+Future<pw.MemoryImage?> _loadTourismMark() async {
+  if (_cachedTourismMark != null) return _cachedTourismMark;
+  return _cachedTourismMark = await _loadPdfImage(_kTourismMarkAsset);
+}
+
+Future<pw.MemoryImage?> _loadPdfImage(String asset) async {
   try {
-    final data = await rootBundle.load(_kLogoAsset);
-    _cachedLogo = pw.MemoryImage(data.buffer.asUint8List());
-    return _cachedLogo;
+    final data = await rootBundle.load(asset);
+    return pw.MemoryImage(data.buffer.asUint8List());
   } catch (_) {
     return null;
   }
@@ -197,6 +226,22 @@ bool _isPlaceholder(String v) {
   return t.isEmpty || t == '—' || t == '–' || t == '-' || t == 'n/a';
 }
 
+double _letterheadFontSize(DotReportLetterhead head, int index) {
+  if (!head.governmentSeals) {
+    if (index == 0) return 13;
+    return 8;
+  }
+  if (index == 0) return 8;
+  if (index == 1) return 8.5;
+  if (index == 2) return 11;
+  return 8;
+}
+
+bool _letterheadBold(DotReportLetterhead head, int index) {
+  if (!head.governmentSeals) return index == 0;
+  return index == 1 || index == 2;
+}
+
 /// Builds a printable PDF from the same preview table used in Analytics.
 ///
 /// [additionalTables] is for multi-section OPTACA summaries (Events,
@@ -213,12 +258,32 @@ Future<Uint8List> buildDotReportPdfBytes({
   List<DotPdfSignOff> signOffs = const [],
   List<String> unsignedLabels = const [],
   List<DotPdfSignatory> signatories = const [],
+  DotReportLetterhead? letterhead,
   bool landscape = false,
   bool? paginateTables,
 }) async {
   final fonts = await _loadFonts();
   final logo = await _loadLogo();
+  final seal = letterhead?.governmentSeals == true ? await _loadSeal() : null;
+  final tourismMark =
+      letterhead?.governmentSeals == true ? await _loadTourismMark() : null;
   final t = fonts == null ? _asciiSafe : _notoSafe;
+  final fromLetterhead = letterhead == null
+      ? const <DotPdfSignatory>[]
+      : <DotPdfSignatory>[
+          for (final s in letterhead.signatories)
+            if (s.showOnPdf)
+              DotPdfSignatory(
+                caption: s.caption,
+                role: s.role,
+                name: s.name,
+                signaturePng: s.signaturePng,
+              ),
+        ];
+  // Letterhead signatories win. An empty letterhead list keeps [signatories]
+  // so provincial CUS can still pass Tourism Officer / Mayor.
+  final signatoryLines =
+      fromLetterhead.isNotEmpty ? fromLetterhead : signatories;
 
   final doc = pw.Document(
     title: t(form.displayLabel),
@@ -569,14 +634,71 @@ Future<Uint8List> buildDotReportPdfBytes({
     );
   }
 
-  pw.Widget firstPageHeader() {
+  pw.Widget sealSlot(pw.MemoryImage? image) {
+    return pw.Container(
+      width: 48,
+      height: 48,
+      alignment: pw.Alignment.center,
+      child: image == null
+          ? pw.SizedBox(width: 48, height: 48)
+          : pw.Image(image, fit: pw.BoxFit.contain),
+    );
+  }
+
+  pw.Widget letterheadBlock(DotReportLetterhead head) {
+    final lines = head.lines;
+    final text = pw.Column(
+      crossAxisAlignment: pw.CrossAxisAlignment.center,
+      children: [
+        for (var i = 0; i < lines.length; i++)
+          pw.Padding(
+            padding: const pw.EdgeInsets.only(bottom: 1),
+            child: pw.Text(
+              t(lines[i]),
+              textAlign: pw.TextAlign.center,
+              style: pw.TextStyle(
+                fontSize: _letterheadFontSize(head, i),
+                color: _kInk,
+                fontWeight: _letterheadBold(head, i) ? pw.FontWeight.bold : pw.FontWeight.normal,
+                letterSpacing: head.governmentSeals && i < 3 ? 0.4 : 0,
+              ),
+            ),
+          ),
+      ],
+    );
     return pw.Column(
       crossAxisAlignment: pw.CrossAxisAlignment.stretch,
       children: [
+        if (head.governmentSeals)
+          pw.Row(
+            crossAxisAlignment: pw.CrossAxisAlignment.center,
+            children: [
+              sealSlot(seal),
+              pw.SizedBox(width: 8),
+              pw.Expanded(child: text),
+              pw.SizedBox(width: 8),
+              sealSlot(tourismMark),
+            ],
+          )
+        else
+          text,
+        pw.SizedBox(height: 6),
+        pw.Container(height: 1.1, color: _kInk),
+        pw.SizedBox(height: 8),
+      ],
+    );
+  }
+
+  pw.Widget firstPageHeader() {
+    final head = letterhead;
+    return pw.Column(
+      crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+      children: [
+        if (head != null) letterheadBlock(head),
         pw.Row(
           crossAxisAlignment: pw.CrossAxisAlignment.center,
           children: [
-            if (logo != null) ...[
+            if (head == null && logo != null) ...[
               pw.Container(
                 width: 42,
                 height: 42,
@@ -588,20 +710,21 @@ Future<Uint8List> buildDotReportPdfBytes({
               child: pw.Column(
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
-                  pw.Text(
-                    t('ATMOS TRS  ·  DOT REPORT'),
-                    style: pw.TextStyle(
-                      fontSize: 7.5,
-                      color: _kAccent,
-                      fontWeight: pw.FontWeight.bold,
-                      letterSpacing: 1.2,
+                  if (head == null)
+                    pw.Text(
+                      t('ATMOS TRS  ·  DOT REPORT'),
+                      style: pw.TextStyle(
+                        fontSize: 7.5,
+                        color: _kAccent,
+                        fontWeight: pw.FontWeight.bold,
+                        letterSpacing: 1.2,
+                      ),
                     ),
-                  ),
-                  pw.SizedBox(height: 2),
+                  if (head == null) pw.SizedBox(height: 2),
                   pw.Text(
                     t(form.displayLabel),
                     style: pw.TextStyle(
-                      fontSize: 17,
+                      fontSize: head == null ? 17 : 14,
                       color: _kInk,
                       fontWeight: pw.FontWeight.bold,
                     ),
@@ -633,8 +756,10 @@ Future<Uint8List> buildDotReportPdfBytes({
             ),
           ],
         ),
-        pw.SizedBox(height: 10),
-        pw.Container(height: 2, color: _kAccent),
+        if (head == null) ...[
+          pw.SizedBox(height: 10),
+          pw.Container(height: 2, color: _kAccent),
+        ],
         pw.SizedBox(height: 10),
         pw.Container(
           padding: const pw.EdgeInsets.symmetric(horizontal: 12, vertical: 9),
@@ -665,6 +790,11 @@ Future<Uint8List> buildDotReportPdfBytes({
   }
 
   pw.Widget continuationHeader() {
+    final office = letterhead == null
+        ? ''
+        : (letterhead.governmentSeals && letterhead.lines.length >= 3
+            ? letterhead.lines[2]
+            : letterhead.lines.first);
     return pw.Container(
       margin: const pw.EdgeInsets.only(bottom: 10),
       padding: const pw.EdgeInsets.only(bottom: 4),
@@ -675,7 +805,7 @@ Future<Uint8List> buildDotReportPdfBytes({
         children: [
           pw.Expanded(
             child: pw.Text(
-              t(form.displayLabel),
+              t(office.isEmpty ? form.displayLabel : '$office  ·  ${form.displayLabel}'),
               style: pw.TextStyle(
                 fontSize: 9,
                 color: _kInk,
@@ -687,6 +817,75 @@ Future<Uint8List> buildDotReportPdfBytes({
             t('$scopeLabel  ·  $periodLine'),
             style: pw.TextStyle(fontSize: 8, color: _kMuted),
           ),
+        ],
+      ),
+    );
+  }
+
+  pw.Widget signatoryRow() {
+    return pw.Padding(
+      padding: const pw.EdgeInsets.only(top: 8),
+      child: pw.Row(
+        mainAxisAlignment: pw.MainAxisAlignment.spaceAround,
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          for (final s in signatoryLines)
+            pw.SizedBox(
+              width: 180,
+              child: pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.center,
+                children: [
+                  if (s.caption.trim().isNotEmpty)
+                    pw.Text(
+                      t(s.caption),
+                      textAlign: pw.TextAlign.center,
+                      style: pw.TextStyle(fontSize: 8, color: _kMuted),
+                    ),
+                  if (s.signaturePng != null)
+                    pw.Padding(
+                      padding: const pw.EdgeInsets.only(top: 2, bottom: 1),
+                      child: pw.ConstrainedBox(
+                        constraints: const pw.BoxConstraints(
+                          maxWidth: 162,
+                          maxHeight: 36,
+                        ),
+                        child: pw.Image(
+                          pw.MemoryImage(_trimSignaturePngForPdf(s.signaturePng!)),
+                          fit: pw.BoxFit.contain,
+                          alignment: pw.Alignment.bottomCenter,
+                        ),
+                      ),
+                    )
+                  else
+                    pw.SizedBox(height: s.caption.trim().isEmpty ? 0 : 18),
+                  pw.Container(
+                    width: 168,
+                    alignment: pw.Alignment.center,
+                    decoration: pw.BoxDecoration(
+                      border: pw.Border(
+                        bottom: pw.BorderSide(color: _kInk, width: 0.8),
+                      ),
+                    ),
+                    padding: const pw.EdgeInsets.only(bottom: 2),
+                    child: pw.Text(
+                      t(s.name.trim().isEmpty ? ' ' : s.name.trim().toUpperCase()),
+                      textAlign: pw.TextAlign.center,
+                      style: pw.TextStyle(
+                        fontSize: 9.5,
+                        color: _kInk,
+                        fontWeight: pw.FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  pw.SizedBox(height: 3),
+                  pw.Text(
+                    t(s.role),
+                    textAlign: pw.TextAlign.center,
+                    style: pw.TextStyle(fontSize: 8.5, color: _kInk),
+                  ),
+                ],
+              ),
+            ),
         ],
       ),
     );
@@ -781,6 +980,7 @@ Future<Uint8List> buildDotReportPdfBytes({
             crossAxisAlignment: pw.CrossAxisAlignment.start,
             children: [
               preparedAndCertifiedSection(),
+              if (signatoryLines.isNotEmpty) signatoryRow(),
               pageChromeFooter(context),
             ],
           );
@@ -870,37 +1070,9 @@ Future<Uint8List> buildDotReportPdfBytes({
           pw.SizedBox(height: 20),
           preparedAndCertifiedSection(),
         ],
-        if (signatories.isNotEmpty) ...[
-          pw.SizedBox(height: 24),
-          pw.Row(
-            mainAxisAlignment: pw.MainAxisAlignment.spaceAround,
-            children: [
-              for (final s in signatories)
-                pw.Column(
-                  crossAxisAlignment: pw.CrossAxisAlignment.center,
-                  children: [
-                    pw.Container(
-                      decoration: pw.BoxDecoration(
-                        border: pw.Border(
-                          bottom: pw.BorderSide(color: _kInk, width: 0.8),
-                        ),
-                      ),
-                      padding: const pw.EdgeInsets.only(bottom: 2),
-                      child: pw.Text(
-                        t(s.name.trim().isEmpty ? ' ' : s.name.trim().toUpperCase()),
-                        style: pw.TextStyle(
-                          fontSize: 9.5,
-                          color: _kInk,
-                          fontWeight: pw.FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    pw.SizedBox(height: 3),
-                    pw.Text(t(s.role), style: pw.TextStyle(fontSize: 8.5, color: _kInk)),
-                  ],
-                ),
-            ],
-          ),
+        if (!showDae1aSignOff && signatoryLines.isNotEmpty) ...[
+          pw.SizedBox(height: 16),
+          signatoryRow(),
         ],
       ],
     ),

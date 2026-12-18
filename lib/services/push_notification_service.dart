@@ -11,7 +11,9 @@ import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:atmos_trs_system/services/announcement_notification_sync.dart';
+import 'package:atmos_trs_system/services/lgu_event_service.dart';
 import 'package:atmos_trs_system/services/notification_badge_notifier.dart';
+import 'package:atmos_trs_system/services/notification_firestore_service.dart';
 import 'package:atmos_trs_system/models/tourist_spot_firestore.dart';
 import 'package:atmos_trs_system/services/tourist_spots_repository.dart';
 import 'package:atmos_trs_system/services/user_activity_service.dart' as activity;
@@ -19,6 +21,10 @@ import 'package:atmos_trs_system/screens/event_detail_screen.dart';
 
 /// FCM topic all tourist apps subscribe to — must match [functions/index.js].
 const String kGovernorAnnouncementsTopic = 'governor_announcements';
+
+/// Admin event posts — must match the trip planner edge function topic.
+const String kTourismEventsTopic = 'tourism_events';
+const String kAndroidEventsChannelId = 'tourism_events_channel';
 
 /// New Active tourist spots published by LGUs — must match [functions/index.js].
 const String kTourismSpotsTopic = 'tourism_spots';
@@ -28,6 +34,13 @@ const AndroidNotificationChannel _androidSpotsChannel = AndroidNotificationChann
   kAndroidSpotsChannelId,
   'Tourist spot updates',
   description: 'Alerts when LGUs publish new tourist spots and VR tours',
+  importance: Importance.high,
+);
+
+const AndroidNotificationChannel _androidEventsChannel = AndroidNotificationChannel(
+  kAndroidEventsChannelId,
+  'Tourism events',
+  description: 'Alerts when an admin posts a new event',
   importance: Importance.high,
 );
 
@@ -130,8 +143,12 @@ bool _touristPushRegistered = false;
 StreamSubscription<RemoteMessage>? _onMessageSubscription;
 StreamSubscription<QuerySnapshot<Map<String, dynamic>>>?
     _announcementFallbackSubscription;
+StreamSubscription<QuerySnapshot<Map<String, dynamic>>>?
+    _eventFallbackSubscription;
 String? _lastSeenPublishedAnnouncementId;
+String? _lastSeenEventId;
 const String _kLastSeenAnnouncementIdPref = 'push_last_seen_announcement_id';
+const String _kLastSeenEventIdPref = 'push_last_seen_event_id';
 
 /// Avoids duplicate banners when both FCM topic push and Firestore fallback fire.
 final List<String> _announcementDedupIds = [];
@@ -200,6 +217,7 @@ Future<void> _ensureLocalNotificationsCore() async {
     await androidPlugin?.createNotificationChannel(_androidCheckInChannel);
     await androidPlugin?.createNotificationChannel(_androidNearbySpotChannel);
     await androidPlugin?.createNotificationChannel(_androidSpotsChannel);
+    await androidPlugin?.createNotificationChannel(_androidEventsChannel);
     await androidPlugin?.requestNotificationsPermission();
   }
 
@@ -496,6 +514,9 @@ Future<void> syncFcmTokenToUserDoc(String uid) async {
     // Subscribe early so topic pushes arrive without waiting for MainShell.
     try {
       await FirebaseMessaging.instance.subscribeToTopic(kGovernorAnnouncementsTopic);
+      if (await _touristEventPushesEnabled()) {
+        await FirebaseMessaging.instance.subscribeToTopic(kTourismEventsTopic);
+      }
       if (await _touristSpotPushesEnabled()) {
         await FirebaseMessaging.instance.subscribeToTopic(kTourismSpotsTopic);
       }
@@ -949,6 +970,33 @@ Future<void> _showForegroundNotification(RemoteMessage message) async {
   }
   final notification = message.notification;
   final aid = message.data['announcementId']?.toString() ?? '';
+  final eventId = message.data['eventId']?.toString().trim() ?? '';
+  if (type == 'new_event') {
+    if (!await _touristEventPushesEnabled()) return;
+    final notificationId = eventId.isEmpty
+        ? 'new_event'
+        : touristEventNotificationId(eventId);
+    final eventTitle = notification?.title ??
+        message.data['title']?.toString() ??
+        'New event';
+    final eventBody = notification?.body ??
+        message.data['notificationBody']?.toString() ??
+        message.data['body']?.toString() ??
+        'A new event was posted.';
+    await _mirrorAnnouncementToUserActivity(
+      announcementId: notificationId,
+      title: eventTitle,
+      body: eventBody,
+      type: 'Event',
+    );
+    await _showAnnouncementHeadsUpLocal(
+      announcementId: notificationId,
+      title: eventTitle,
+      body: eventBody,
+    );
+    await NotificationBadgeNotifier.instance.refresh();
+    return;
+  }
   final title = notification?.title ??
       message.data['title']?.toString() ??
       (type == 'new_vr_tour'
@@ -1050,9 +1098,13 @@ Future<void> registerTouristPushNotifications() async {
     final eventsOn = await _touristEventPushesEnabled();
     if (eventsOn) {
       await messaging.subscribeToTopic(kGovernorAnnouncementsTopic);
-      debugPrint('[Push] subscribed to topic $kGovernorAnnouncementsTopic');
+      await messaging.subscribeToTopic(kTourismEventsTopic);
+      debugPrint(
+        '[Push] subscribed to $kGovernorAnnouncementsTopic and $kTourismEventsTopic',
+      );
     } else {
       await messaging.unsubscribeFromTopic(kGovernorAnnouncementsTopic);
+      await messaging.unsubscribeFromTopic(kTourismEventsTopic);
       debugPrint('[Push] event notifications are off for this account');
     }
     final spotsOn = await _touristSpotPushesEnabled();
@@ -1095,6 +1147,7 @@ Future<void> registerTouristPushNotifications() async {
 
     _touristPushRegistered = true;
     _startAnnouncementFallbackListener();
+    _startEventFallbackListener();
     _wireAnnouncementOpenHandlers();
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid != null && uid.isNotEmpty) {
@@ -1110,7 +1163,7 @@ Future<void> registerTouristPushNotifications() async {
 void _wireAnnouncementOpenHandlers() {
   if (kIsWeb) return;
   FirebaseMessaging.onMessageOpenedApp.listen((message) {
-    final aid = message.data['announcementId']?.toString().trim() ?? '';
+    final aid = _openIdFromPush(message);
     if (aid.isEmpty) return;
     PendingEventOpen.set(
       id: aid,
@@ -1123,7 +1176,7 @@ void _wireAnnouncementOpenHandlers() {
   unawaited(() async {
     final initial = await FirebaseMessaging.instance.getInitialMessage();
     if (initial == null) return;
-    final aid = initial.data['announcementId']?.toString().trim() ?? '';
+    final aid = _openIdFromPush(initial);
     if (aid.isEmpty) return;
     PendingEventOpen.set(
       id: aid,
@@ -1136,6 +1189,14 @@ void _wireAnnouncementOpenHandlers() {
   }());
 }
 
+String _openIdFromPush(RemoteMessage message) {
+  final aid = message.data['announcementId']?.toString().trim() ?? '';
+  if (aid.isNotEmpty) return aid;
+  final eventId = message.data['eventId']?.toString().trim() ?? '';
+  if (eventId.isEmpty) return '';
+  return touristEventNotificationId(eventId);
+}
+
 /// Fallback while app is open (and when Cloud Functions / FCM are unavailable):
 /// shows a local heads-up for newly published announcements. Deduped against FCM.
 void _startAnnouncementFallbackListener() {
@@ -1145,7 +1206,6 @@ void _startAnnouncementFallbackListener() {
     _lastSeenPublishedAnnouncementId ??= await _readLastSeenAnnouncementId();
     final query = FirebaseFirestore.instance
         .collection('announcements')
-        .where('published', isEqualTo: true)
         .orderBy('createdAt', descending: true)
         .limit(1);
 
@@ -1163,11 +1223,10 @@ void _startAnnouncementFallbackListener() {
         await _persistLastSeenAnnouncementId(id);
         return;
       }
-
-      final shouldNotify = _lastSeenPublishedAnnouncementId != id;
+      if (!LguEventService.shouldNotifyTourists(data)) return;
+      if (_lastSeenPublishedAnnouncementId == id) return;
       _lastSeenPublishedAnnouncementId = id;
       await _persistLastSeenAnnouncementId(id);
-      if (!shouldNotify) return;
 
       final title = (data['title'] as String?)?.trim();
       final content =
@@ -1196,6 +1255,80 @@ void _startAnnouncementFallbackListener() {
   }());
 }
 
+/// Same heads-up for admin posts saved in `events` (office event form).
+void _startEventFallbackListener() {
+  if (_eventFallbackSubscription != null) return;
+  if (Firebase.apps.isEmpty) return;
+  unawaited(() async {
+    _lastSeenEventId ??= await _readLastSeenEventId();
+    final query = FirebaseFirestore.instance
+        .collection('events')
+        .orderBy('createdAt', descending: true)
+        .limit(1);
+
+    var primed = false;
+    _eventFallbackSubscription = query.snapshots().listen((snapshot) async {
+      if (snapshot.docs.isEmpty) return;
+      final latest = snapshot.docs.first;
+      final id = latest.id;
+      final data = latest.data();
+      if (!primed) {
+        primed = true;
+        _lastSeenEventId = id;
+        await _persistLastSeenEventId(id);
+        return;
+      }
+      if (!LguEventService.shouldNotifyTourists(data)) return;
+      if (_lastSeenEventId == id) return;
+      _lastSeenEventId = id;
+      await _persistLastSeenEventId(id);
+
+      final notificationId = touristEventNotificationId(id);
+      final title = (data['title'] as String?)?.trim();
+      final content = (data['description'] as String?)?.trim() ??
+          (data['content'] as String?)?.trim() ??
+          '';
+      final safeTitle = (title == null || title.isEmpty) ? 'New event' : title;
+      final safeBody = content.isEmpty ? 'A new event was posted.' : content;
+      await _mirrorAnnouncementToUserActivity(
+        announcementId: notificationId,
+        title: safeTitle,
+        body: safeBody,
+        type: data['eventType']?.toString() ?? data['type']?.toString() ?? 'Event',
+      );
+      if (_localNotificationsReady) {
+        await _showAnnouncementHeadsUpLocal(
+          announcementId: notificationId,
+          title: safeTitle,
+          body: safeBody,
+        );
+      }
+      await NotificationBadgeNotifier.instance.refresh();
+    }, onError: (e) {
+      debugPrint('[Push] event fallback listen error: $e');
+    });
+  }());
+}
+
+Future<void> _persistLastSeenEventId(String id) async {
+  if (id.isEmpty) return;
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kLastSeenEventIdPref, id);
+  } catch (_) {}
+}
+
+Future<String?> _readLastSeenEventId() async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    final id = prefs.getString(_kLastSeenEventIdPref);
+    if (id == null || id.isEmpty) return null;
+    return id;
+  } catch (_) {
+    return null;
+  }
+}
+
 /// Unsubscribe on logout (optional).
 Future<void> unregisterTouristPushTopic() async {
   if (kIsWeb) return;
@@ -1204,9 +1337,13 @@ Future<void> unregisterTouristPushTopic() async {
     _onMessageSubscription = null;
     await _announcementFallbackSubscription?.cancel();
     _announcementFallbackSubscription = null;
+    await _eventFallbackSubscription?.cancel();
+    _eventFallbackSubscription = null;
     _lastSeenPublishedAnnouncementId = null;
+    _lastSeenEventId = null;
     _announcementDedupIds.clear();
     await FirebaseMessaging.instance.unsubscribeFromTopic(kGovernorAnnouncementsTopic);
+    await FirebaseMessaging.instance.unsubscribeFromTopic(kTourismEventsTopic);
     _touristPushRegistered = false;
   } catch (e) {
     debugPrint('[Push] unsubscribe: $e');

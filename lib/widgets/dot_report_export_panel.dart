@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -11,6 +13,7 @@ import 'package:atmos_trs_system/services/establishment_approval_service.dart';
 import 'package:atmos_trs_system/services/lgu_checkin_report_query.dart';
 import 'package:atmos_trs_system/services/sign_off_service.dart';
 import 'package:atmos_trs_system/utils/dot_report_entity_scope.dart';
+import 'package:atmos_trs_system/utils/dot_report_letterhead.dart';
 import 'package:atmos_trs_system/utils/dot_report_export_service.dart';
 import 'package:atmos_trs_system/utils/dot_report_pdf_export.dart';
 import 'package:atmos_trs_system/utils/dot_report_preview.dart';
@@ -26,6 +29,7 @@ import 'package:atmos_trs_system/utils/municipality_helper.dart';
 import 'package:atmos_trs_system/utils/pdf_file_download.dart';
 import 'package:atmos_trs_system/utils/xlsx_file_download.dart';
 import 'package:atmos_trs_system/widgets/atmos_table_kit.dart';
+import 'package:atmos_trs_system/widgets/sign_off/signature_pad.dart';
 import 'package:atmos_trs_system/widgets/dot_report_form_type_dropdown.dart';
 
 /// Shared DOT / DAE export panel for LGU (municipal) and Governor (provincial).
@@ -129,6 +133,14 @@ class _DotReportExportPanelState extends State<DotReportExportPanel> {
   CusLayout _cusLayout = CusLayout.summaryAndVenues;
   final _officerController = TextEditingController();
   final _mayorController = TextEditingController();
+  final _managerController = TextEditingController();
+  final _officerPad = SignaturePadController();
+  final _mayorPad = SignaturePadController();
+  final _managerPad = SignaturePadController();
+  Uint8List? _officerSignature;
+  Uint8List? _mayorSignature;
+  Uint8List? _managerSignature;
+  Timer? _signatureSaveTimer;
 
   bool get _locked => widget.lockedEstablishment != null;
   bool get _isCus => _selected.reportType == DotReportType.cusMice;
@@ -216,6 +228,9 @@ class _DotReportExportPanelState extends State<DotReportExportPanel> {
       _subscribeEstablishments();
     }
     _syncFormToScope();
+    _officerPad.addListener(_scheduleSignatureCapture);
+    _mayorPad.addListener(_scheduleSignatureCapture);
+    _managerPad.addListener(_scheduleSignatureCapture);
     unawaited(_refreshPreview());
     unawaited(_loadPaperSize());
   }
@@ -228,19 +243,137 @@ class _DotReportExportPanelState extends State<DotReportExportPanel> {
       orElse: () => CusLayout.summaryAndVenues,
     );
     final names = prefs.getStringList(_signatoryPrefKey) ?? const [];
+    final managerKey = _managerPrefKey;
+    final manager = managerKey == null ? '' : (prefs.getString(managerKey) ?? '');
+    final officerPng = _decodePng(prefs.getString(_officerSigKey));
+    final mayorPng = _decodePng(prefs.getString(_mayorSigKey));
+    final managerPng = managerKey == null ? null : _decodePng(prefs.getString('${managerKey}_png'));
     if (!mounted) return;
     setState(() {
       _paperSize = saved;
       _cusLayout = layout;
+      _officerSignature = officerPng;
+      _mayorSignature = mayorPng;
+      _managerSignature = managerPng;
     });
     if (names.isNotEmpty && _officerController.text.isEmpty) _officerController.text = names.first;
     if (names.length > 1 && _mayorController.text.isEmpty) _mayorController.text = names[1];
+    if (manager.isNotEmpty && _managerController.text.isEmpty) {
+      _managerController.text = manager;
+    }
   }
 
-  /// Officer / Mayor names are remembered per LGU scope on this device.
+  String? get _managerPrefKey {
+    final id = widget.lockedEstablishment?.id.trim() ?? '';
+    if (id.isEmpty) return null;
+    return 'dot_report_manager_signatory_$id';
+  }
+
+  String get _officerSigKey => '${_signatoryPrefKey}_officer_png';
+  String get _mayorSigKey => '${_signatoryPrefKey}_mayor_png';
+
+  Uint8List? _decodePng(String? raw) {
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final bytes = base64Decode(raw);
+      return bytes.isEmpty ? null : bytes;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _scheduleSignatureCapture() {
+    _signatureSaveTimer?.cancel();
+    _signatureSaveTimer = Timer(const Duration(milliseconds: 450), () {
+      unawaited(_captureSignatures());
+    });
+  }
+
+  Future<void> _captureSignatures() async {
+    Future<Uint8List?> take(SignaturePadController pad, Uint8List? current) async {
+      if (pad.isEmpty) return current;
+      return await pad.toPng() ?? current;
+    }
+
+    final officer = await take(_officerPad, _officerSignature);
+    final mayor = await take(_mayorPad, _mayorSignature);
+    final manager = await take(_managerPad, _managerSignature);
+    if (!mounted) return;
+    final changed = !identical(officer, _officerSignature) ||
+        !identical(mayor, _mayorSignature) ||
+        !identical(manager, _managerSignature);
+    if (changed) {
+      setState(() {
+        _officerSignature = officer;
+        _mayorSignature = mayor;
+        _managerSignature = manager;
+      });
+    }
+    _saveSignatories();
+  }
+
+  void _clearSignature({
+    required SignaturePadController pad,
+    required void Function(Uint8List?) assign,
+  }) {
+    pad.clear();
+    setState(() => assign(null));
+    _saveSignatories();
+  }
+
+  /// Officer / Mayor (per LGU) and Manager (per establishment) on this device.
   void _saveSignatories() {
-    final names = [_officerController.text.trim(), _mayorController.text.trim()];
-    unawaited(SharedPreferences.getInstance().then((p) => p.setStringList(_signatoryPrefKey, names)));
+    unawaited(SharedPreferences.getInstance().then((p) async {
+      if (_locked) {
+        final key = _managerPrefKey;
+        if (key == null) return;
+        await p.setString(key, _managerController.text.trim());
+        await _writePng(p, '${key}_png', _managerSignature);
+        return;
+      }
+      await p.setStringList(_signatoryPrefKey, [
+        _officerController.text.trim(),
+        _mayorController.text.trim(),
+      ]);
+      await _writePng(p, _officerSigKey, _officerSignature);
+      await _writePng(p, _mayorSigKey, _mayorSignature);
+    }));
+  }
+
+  Future<void> _writePng(SharedPreferences prefs, String key, Uint8List? bytes) {
+    if (bytes == null || bytes.isEmpty) return prefs.remove(key);
+    return prefs.setString(key, base64Encode(bytes));
+  }
+
+  DotReportLetterhead _buildLetterhead({
+    bool establishmentSignatureOnFile = false,
+    String managerFromSignOff = '',
+  }) {
+    if (_locked) {
+      final ae = widget.lockedEstablishment!;
+      final typed = _managerController.text.trim();
+      return DotReportLetterhead.establishment(
+        name: ae.name,
+        municipalityName: ae.municipalityName.trim().isNotEmpty
+            ? ae.municipalityName
+            : widget.scopeLabel,
+        barangay: ae.barangay,
+        managerName: typed.isNotEmpty ? typed : managerFromSignOff,
+        managerSignature: _managerSignature,
+        showManagerOnPdf: !establishmentSignatureOnFile,
+      );
+    }
+    if (widget.isProvincial) return DotReportLetterhead.province;
+    final mun = _resolvedMunicipalityDisplayName.trim().isNotEmpty
+        ? _resolvedMunicipalityDisplayName
+        : widget.scopeLabel;
+    return DotReportLetterhead.lgu(
+      municipalityName: mun,
+      officerName: _officerController.text,
+      mayorName: _mayorController.text,
+      officerSignature: _officerSignature,
+      mayorSignature: _mayorSignature,
+    );
   }
 
   CusExportOptions get _cusOptions => CusExportOptions(
@@ -250,8 +383,16 @@ class _DotReportExportPanelState extends State<DotReportExportPanel> {
       );
 
   List<DotPdfSignatory> get _cusSignatories => [
-        DotPdfSignatory(role: 'Name of Tourism Officer', name: _officerController.text),
-        DotPdfSignatory(role: 'Mayor', name: _mayorController.text),
+        DotPdfSignatory(
+          role: 'Name of Tourism Officer',
+          name: _officerController.text,
+          signaturePng: _officerSignature,
+        ),
+        DotPdfSignatory(
+          role: 'Mayor',
+          name: _mayorController.text,
+          signaturePng: _mayorSignature,
+        ),
       ];
 
   void _onPaperSizeChanged(DotPdfPaperSize? size) {
@@ -354,8 +495,16 @@ class _DotReportExportPanelState extends State<DotReportExportPanel> {
   void dispose() {
     _estSub?.cancel();
     _formSearchController.dispose();
+    _signatureSaveTimer?.cancel();
+    _officerPad.removeListener(_scheduleSignatureCapture);
+    _mayorPad.removeListener(_scheduleSignatureCapture);
+    _managerPad.removeListener(_scheduleSignatureCapture);
+    _officerPad.dispose();
+    _mayorPad.dispose();
+    _managerPad.dispose();
     _officerController.dispose();
     _mayorController.dispose();
+    _managerController.dispose();
     _service.dispose();
     super.dispose();
   }
@@ -883,6 +1032,10 @@ class _DotReportExportPanelState extends State<DotReportExportPanel> {
             ],
           ],
         ),
+        if (_locked || !widget.isProvincial) ...[
+          const SizedBox(height: 14),
+          _buildLetterheadCard(),
+        ],
         const SizedBox(height: 14),
         _sectionCard(
           title: 'Date range & download',
@@ -1028,21 +1181,259 @@ class _DotReportExportPanelState extends State<DotReportExportPanel> {
           const SizedBox(height: 4),
           Text('One venue in scope always exports its CUS BY EST sheet.', style: hint),
         ],
-        const SizedBox(height: 12),
+        if (widget.isProvincial) ...[
+          const SizedBox(height: 12),
+          if (widget.isMobile) ...[
+            officer,
+            const SizedBox(height: 8),
+            mayor,
+          ] else
+            Row(
+              children: [
+                Expanded(child: officer),
+                const SizedBox(width: 10),
+                Expanded(child: mayor),
+              ],
+            ),
+          const SizedBox(height: 8),
+          if (widget.isMobile) ...[
+            _signatureSlot(
+              label: 'Tourism Officer signature',
+              pad: _officerPad,
+              saved: _officerSignature,
+              onClear: () => _clearSignature(
+                pad: _officerPad,
+                assign: (v) => _officerSignature = v,
+              ),
+            ),
+            const SizedBox(height: 8),
+            _signatureSlot(
+              label: 'Mayor signature',
+              pad: _mayorPad,
+              saved: _mayorSignature,
+              onClear: () => _clearSignature(
+                pad: _mayorPad,
+                assign: (v) => _mayorSignature = v,
+              ),
+            ),
+          ] else
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: _signatureSlot(
+                    label: 'Tourism Officer signature',
+                    pad: _officerPad,
+                    saved: _officerSignature,
+                    onClear: () => _clearSignature(
+                      pad: _officerPad,
+                      assign: (v) => _officerSignature = v,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _signatureSlot(
+                    label: 'Mayor signature',
+                    pad: _mayorPad,
+                    saved: _mayorSignature,
+                    onClear: () => _clearSignature(
+                      pad: _mayorPad,
+                      assign: (v) => _mayorSignature = v,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          const SizedBox(height: 4),
+          Text(
+            'Drawn signatures print above the names on the PDF. Remembered on this device.',
+            style: hint,
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildLetterheadCard() {
+    InputDecoration deco(String text, IconData icon) => InputDecoration(
+          labelText: text,
+          isDense: true,
+          prefixIcon: Icon(icon, size: 18, color: widget.primaryColor),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+        );
+    if (_locked) {
+      final place = establishmentPlaceLine(
+        barangay: widget.lockedEstablishment!.barangay,
+        municipalityName: widget.lockedEstablishment!.municipalityName,
+      );
+      return _sectionCard(
+        title: 'Letterhead & signatory',
+        subtitle:
+            'PDF prints ${widget.lockedEstablishment!.name}'
+            '${place.isEmpty ? '' : ' · $place'}. '
+            'Draw the manager signature below. It prints above the name when this month has no signature on file. '
+            'Remembered on this device.',
+        icon: Icons.account_balance_outlined,
+        children: [
+          TextField(
+            controller: _managerController,
+            enabled: !_busy,
+            textCapitalization: TextCapitalization.words,
+            onSubmitted: (_) => _saveSignatories(),
+            decoration: deco('Manager', Icons.badge_outlined),
+          ),
+          const SizedBox(height: 8),
+          _signatureSlot(
+            label: 'Manager signature',
+            pad: _managerPad,
+            saved: _managerSignature,
+            onClear: () => _clearSignature(
+              pad: _managerPad,
+              assign: (v) => _managerSignature = v,
+            ),
+          ),
+        ],
+      );
+    }
+    final office = lguOfficeFor(
+      _resolvedMunicipalityDisplayName.trim().isNotEmpty
+          ? _resolvedMunicipalityDisplayName
+          : widget.scopeLabel,
+    );
+    final officer = TextField(
+      controller: _officerController,
+      enabled: !_busy,
+      textCapitalization: TextCapitalization.words,
+      onSubmitted: (_) => _saveSignatories(),
+      decoration: deco(office.officerRole, Icons.badge_outlined),
+    );
+    final mayor = TextField(
+      controller: _mayorController,
+      enabled: !_busy,
+      textCapitalization: TextCapitalization.words,
+      onSubmitted: (_) => _saveSignatories(),
+      decoration: deco(office.mayorRole, Icons.account_balance_outlined),
+    );
+    return _sectionCard(
+      title: 'Letterhead & signatories',
+      subtitle:
+          'PDF prints the ${office.heading} letterhead (provincial seal and tourism logo). '
+          'Prepared by ${office.officerRole}, noted by ${office.mayorRole}. '
+          'Draw each signature once. It prints above the name and is remembered on this device.',
+      icon: Icons.account_balance_outlined,
+      children: [
         if (widget.isMobile) ...[
           officer,
           const SizedBox(height: 8),
+          _signatureSlot(
+            label: '${office.officerRole} signature',
+            pad: _officerPad,
+            saved: _officerSignature,
+            onClear: () => _clearSignature(
+              pad: _officerPad,
+              assign: (v) => _officerSignature = v,
+            ),
+          ),
+          const SizedBox(height: 8),
           mayor,
+          const SizedBox(height: 8),
+          _signatureSlot(
+            label: '${office.mayorRole} signature',
+            pad: _mayorPad,
+            saved: _mayorSignature,
+            onClear: () => _clearSignature(
+              pad: _mayorPad,
+              assign: (v) => _mayorSignature = v,
+            ),
+          ),
         ] else
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(child: officer),
+              Expanded(
+                child: Column(
+                  children: [
+                    officer,
+                    const SizedBox(height: 8),
+                    _signatureSlot(
+                      label: '${office.officerRole} signature',
+                      pad: _officerPad,
+                      saved: _officerSignature,
+                      onClear: () => _clearSignature(
+                        pad: _officerPad,
+                        assign: (v) => _officerSignature = v,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
               const SizedBox(width: 10),
-              Expanded(child: mayor),
+              Expanded(
+                child: Column(
+                  children: [
+                    mayor,
+                    const SizedBox(height: 8),
+                    _signatureSlot(
+                      label: '${office.mayorRole} signature',
+                      pad: _mayorPad,
+                      saved: _mayorSignature,
+                      onClear: () => _clearSignature(
+                        pad: _mayorPad,
+                        assign: (v) => _mayorSignature = v,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ],
           ),
-        const SizedBox(height: 4),
-        Text('Printed on the CUS BY EST footer and the PDF. Remembered on this device.', style: hint),
+      ],
+    );
+  }
+
+  Widget _signatureSlot({
+    required String label,
+    required SignaturePadController pad,
+    required Uint8List? saved,
+    required VoidCallback onClear,
+  }) {
+    final showingSaved = pad.isEmpty && saved != null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(
+                  color: widget.textMuted,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            if (showingSaved || !pad.isEmpty)
+              TextButton(
+                onPressed: _busy ? null : onClear,
+                child: const Text('Clear'),
+              ),
+          ],
+        ),
+        if (saved != null && pad.isEmpty)
+          Container(
+            height: 88,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: const Color(0xFFCBD5E1)),
+            ),
+            child: Image.memory(saved, height: 72, fit: BoxFit.contain),
+          )
+        else
+          SignaturePad(controller: pad, height: 88),
       ],
     );
   }
@@ -2258,7 +2649,10 @@ class _DotReportExportPanelState extends State<DotReportExportPanel> {
         end: end,
       );
       final mice = await _resolveMiceForCus(form: _selected, start: _start!, end: end);
-      if (_isCus) _saveSignatories();
+      _saveSignatories();
+      final signed = _locked
+          ? await _resolveSignOffsForPdf(aeRegister, mice)
+          : (const <DotPdfSignOff>[], const <String>[]);
       final result = await _service.exportCatalog(
         form: _selected,
         startDate: _start!,
@@ -2272,6 +2666,10 @@ class _DotReportExportPanelState extends State<DotReportExportPanel> {
         aeRegister: aeRegister,
         mice: mice,
         cusOptions: _cusOptions,
+        letterhead: _buildLetterhead(
+          establishmentSignatureOnFile: signed.$1.isNotEmpty,
+          managerFromSignOff: signed.$1.isEmpty ? '' : signed.$1.first.name,
+        ),
       );
       await downloadXlsxFile(result.filename, result.bytes);
       if (!mounted) return;
@@ -2330,7 +2728,7 @@ class _DotReportExportPanelState extends State<DotReportExportPanel> {
         end: end,
       );
       final mice = await _resolveMiceForCus(form: _selected, start: _start!, end: end);
-      if (_isCus) _saveSignatories();
+      _saveSignatories();
       final preview = buildDotReportPreview(
         form: _selected,
         startDate: _start!,
@@ -2353,7 +2751,11 @@ class _DotReportExportPanelState extends State<DotReportExportPanel> {
         paperSize: _paperSize,
         signOffs: signOffs,
         unsignedLabels: unsigned,
-        signatories: _isCus ? _cusSignatories : const [],
+        signatories: widget.isProvincial && _isCus ? _cusSignatories : const [],
+        letterhead: _buildLetterhead(
+          establishmentSignatureOnFile: signOffs.isNotEmpty,
+          managerFromSignOff: signOffs.isEmpty ? '' : signOffs.first.name,
+        ),
       );
       final filename = dotReportPdfFilename(
         form: _selected,
@@ -2427,6 +2829,7 @@ class _DotReportExportPanelState extends State<DotReportExportPanel> {
               startDate: start,
               endDate: end,
               paperSize: _paperSize,
+              letterhead: _buildLetterhead(),
             );
       final mun = dataset.filters.effectiveMunicipality;
       final slug = mun == null || mun.isEmpty ? '' : '_${fileSlug(mun)}';

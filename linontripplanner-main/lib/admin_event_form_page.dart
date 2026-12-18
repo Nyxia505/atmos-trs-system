@@ -36,7 +36,6 @@ class AdminEventFormPage extends StatefulWidget {
 class _AdminEventFormPageState extends State<AdminEventFormPage> {
   final _formKey = GlobalKey<FormState>();
   late TextEditingController _titleController;
-  late TextEditingController _venueController;
   late TextEditingController _descriptionController;
   late TextEditingController _imageController;
   late DateTime _dateTime;
@@ -67,9 +66,6 @@ class _AdminEventFormPageState extends State<AdminEventFormPage> {
     _docId = existingId;
     _titleController = TextEditingController(
       text: widget.existing?.title ?? '',
-    );
-    _venueController = TextEditingController(
-      text: widget.existing?.venue ?? '',
     );
     _descriptionController = TextEditingController(
       text: widget.existing?.description ?? '',
@@ -129,7 +125,6 @@ class _AdminEventFormPageState extends State<AdminEventFormPage> {
   void dispose() {
     _imageController.removeListener(_refreshImagePreview);
     _titleController.dispose();
-    _venueController.dispose();
     _descriptionController.dispose();
     _imageController.dispose();
     super.dispose();
@@ -341,7 +336,7 @@ class _AdminEventFormPageState extends State<AdminEventFormPage> {
       id: _docId,
       title: _titleController.text.trim(),
       imagePath: _imageController.text.trim(),
-      venue: _venueController.text.trim(),
+      venue: '',
       municipality: locationNames.join(', '),
       municipalities: locationNames,
       dateTime: startWhen,
@@ -845,18 +840,6 @@ class _AdminEventFormPageState extends State<AdminEventFormPage> {
                           state.didChange(next);
                         },
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextFormField(
-                      controller: _venueController,
-                      decoration: const InputDecoration(
-                        labelText: 'Venue',
-                        hintText: 'Specific place (e.g. plaza, gym, church)',
-                        border: OutlineInputBorder(),
-                      ),
-                      validator: (value) => value?.trim().isEmpty ?? true
-                          ? 'Enter a venue'
-                          : null,
                     ),
                     if (_hasCover) ...[
                       const SizedBox(height: 14),

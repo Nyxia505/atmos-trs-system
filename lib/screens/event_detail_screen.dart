@@ -132,10 +132,22 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
       _error = null;
     });
     try {
-      final doc = await FirebaseFirestore.instance
-          .collection(LguEventService.collection)
-          .doc(id)
+      final eventPrefixed = id.startsWith('event_');
+      final docId = eventPrefixed ? id.substring('event_'.length) : id;
+      var doc = await FirebaseFirestore.instance
+          .collection(
+            eventPrefixed
+                ? LguEventService.eventsCollection
+                : LguEventService.collection,
+          )
+          .doc(docId)
           .get();
+      if (!doc.exists && !eventPrefixed) {
+        doc = await FirebaseFirestore.instance
+            .collection(LguEventService.eventsCollection)
+            .doc(docId)
+            .get();
+      }
       if (!doc.exists) {
         if (mounted) {
           setState(() {
@@ -145,8 +157,12 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
         }
         return;
       }
-      final data = doc.data() ?? {};
+      final raw = doc.data() ?? {};
+      final data = doc.reference.parent.id == LguEventService.eventsCollection
+          ? LguEventService.normalizeCatalogEvent(doc.id, raw)
+          : raw;
       if (!LguEventService.isVisibleToTourists(data) &&
+          !LguEventService.shouldNotifyTourists(data) &&
           (_title == null || _title!.isEmpty)) {
         if (mounted) {
           setState(() {

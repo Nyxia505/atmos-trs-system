@@ -179,11 +179,15 @@ class VisitRecordImageResolver {
     );
   }
 
-  /// Fills missing or broken [VisitRecord.imageUrl] and optionally persists.
+  /// Fills missing or broken [VisitRecord.imageUrl].
+  ///
+  /// [persistVisits] writes the result into the Visited list. Only pass true
+  /// for QR check-in history. Recently viewed and other previews must stay
+  /// false so opening a spot does not count as a visit.
   static Future<List<VisitRecord>> enrichAndPersist(
     List<VisitRecord> visits, {
     List<TouristSpotFirestore> spots = const [],
-    bool persist = true,
+    bool persistVisits = false,
   }) async {
     if (visits.isEmpty) return visits;
 
@@ -240,7 +244,7 @@ class VisitRecordImageResolver {
       );
     }
 
-    if (persist && changed) {
+    if (persistVisits && changed) {
       await UserActivityService.replaceVisitedSpots(enriched);
     }
 

@@ -179,6 +179,7 @@ class _OptacaEstablishmentReviewPanelState
         e.ownerName,
         e.municipality,
         e.email,
+        e.facebookPage,
       ].join(' ').toLowerCase();
       return hay.contains(q);
     }).toList();
@@ -452,6 +453,7 @@ class _OptacaEstablishmentReviewPanelState
         municipality: draft.municipality,
         category: draft.category,
         contactNumber: draft.contactNumber,
+        facebookPage: draft.facebookPage,
         barangay: draft.barangay,
         businessPermitNo: draft.businessPermitNo,
         roomCount: draft.roomCount,
@@ -1374,6 +1376,17 @@ class _EstablishmentDetailSheet extends StatelessWidget {
                               Uri(scheme: 'tel', path: e.contactNumber.trim()),
                             ),
                           ),
+                          _row(
+                            'Facebook page',
+                            e.facebookPage,
+                            actionIcon: e.facebookPageUri == null
+                                ? null
+                                : Icons.open_in_new_rounded,
+                            actionTooltip: 'Open Facebook page',
+                            onAction: e.facebookPageUri == null
+                                ? null
+                                : () => _launch(e.facebookPageUri!),
+                          ),
                         ],
                       ),
                       const SizedBox(height: 12),
@@ -2117,6 +2130,7 @@ class _EstablishmentEditDraft {
     required this.municipality,
     required this.category,
     required this.contactNumber,
+    required this.facebookPage,
     required this.barangay,
     required this.businessPermitNo,
     this.roomCount,
@@ -2128,6 +2142,7 @@ class _EstablishmentEditDraft {
   final String municipality;
   final String category;
   final String contactNumber;
+  final String facebookPage;
   final String barangay;
   final String businessPermitNo;
   final int? roomCount;
@@ -2147,6 +2162,7 @@ class _EditEstablishmentDialogState extends State<_EditEstablishmentDialog> {
   late final TextEditingController _name;
   late final TextEditingController _owner;
   late final TextEditingController _contact;
+  late final TextEditingController _facebook;
   late final TextEditingController _barangay;
   late final TextEditingController _permit;
   late final TextEditingController _rooms;
@@ -2161,6 +2177,7 @@ class _EditEstablishmentDialogState extends State<_EditEstablishmentDialog> {
     _name = TextEditingController(text: e.businessName);
     _owner = TextEditingController(text: e.ownerName);
     _contact = TextEditingController(text: e.contactNumber);
+    _facebook = TextEditingController(text: e.facebookPage);
     _barangay = TextEditingController(text: e.barangay);
     _permit = TextEditingController(text: e.businessPermitNo);
     _rooms = TextEditingController(text: e.roomCount?.toString() ?? '');
@@ -2193,6 +2210,7 @@ class _EditEstablishmentDialogState extends State<_EditEstablishmentDialog> {
     _name.dispose();
     _owner.dispose();
     _contact.dispose();
+    _facebook.dispose();
     _barangay.dispose();
     _permit.dispose();
     _rooms.dispose();
@@ -2227,6 +2245,7 @@ class _EditEstablishmentDialogState extends State<_EditEstablishmentDialog> {
         municipality: place.name,
         category: _category,
         contactNumber: _contact.text.trim(),
+        facebookPage: _facebook.text.trim(),
         barangay: _barangay.text.trim(),
         businessPermitNo: _permit.text.trim(),
         roomCount: rooms,
@@ -2316,6 +2335,16 @@ class _EditEstablishmentDialogState extends State<_EditEstablishmentDialog> {
                 controller: _contact,
                 decoration: const InputDecoration(
                   labelText: 'Contact number',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _facebook,
+                keyboardType: TextInputType.url,
+                decoration: const InputDecoration(
+                  labelText: 'Facebook page',
+                  hintText: 'facebook.com/yourpage',
                   border: OutlineInputBorder(),
                 ),
               ),

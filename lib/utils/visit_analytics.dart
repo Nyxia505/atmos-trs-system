@@ -56,6 +56,10 @@ class VisitAnalyticsSnapshot {
     '55+',
   ];
 
+  /// Shown only when someone has a sex but no birth date, so this chart
+  /// still adds up to the Gender total.
+  static const noAgeLabel = 'No age';
+
   factory VisitAnalyticsSnapshot.build({
     required List<Map<String, dynamic>> checkIns,
     List<Map<String, dynamic>> tourists = const [],
@@ -82,6 +86,7 @@ class VisitAnalyticsSnapshot {
     final ages = <String, ({int male, int female, int others})>{
       for (final label in ageLabels) label: (male: 0, female: 0, others: 0),
     };
+    var noAge = (male: 0, female: 0, others: 0);
     final origins = <String, int>{};
     final categories = <String, int>{};
     final municipalities = <String, int>{};
@@ -112,7 +117,7 @@ class VisitAnalyticsSnapshot {
         knownNames: categories.keys,
       );
       final visits = checkInVisitorCount(checkIn);
-      if (visits > 0) {
+      if (category != null && visits > 0) {
         categories[category] = (categories[category] ?? 0) + visits;
       }
       final municipality = _municipalityOf(checkIn);
@@ -153,7 +158,16 @@ class VisitAnalyticsSnapshot {
         final bucket = _ageBucket(age);
         // A known age still counts when sex was not recorded. Dropping it left
         // the age chart empty while arrivals and gender (from other people) showed.
-        if (bucket == null) continue;
+        // A known sex with no birth date stays on its own row so Male + Female
+        // here equal the Gender card.
+        if (bucket == null) {
+          if (sex == 'Male') {
+            noAge = (male: noAge.male + 1, female: noAge.female, others: 0);
+          } else if (sex == 'Female') {
+            noAge = (male: noAge.male, female: noAge.female + 1, others: 0);
+          }
+          continue;
+        }
         final current = ages[bucket]!;
         if (sex == 'Male') {
           ages[bucket] = (
@@ -195,6 +209,13 @@ class VisitAnalyticsSnapshot {
             male: ages[label]!.male,
             female: ages[label]!.female,
             others: ages[label]!.others,
+          ),
+        if (noAge.male + noAge.female > 0)
+          (
+            label: noAgeLabel,
+            male: noAge.male,
+            female: noAge.female,
+            others: 0,
           ),
       ],
       categories: _ranked(categories),
@@ -360,7 +381,9 @@ String? _usableCategory(String? raw, Map<String, String> categoryNamesByKey) {
   return label;
 }
 
-String _categoryOf(
+/// Spot category for a check-in, or null when the spot has none.
+/// Unclassified visits are left off the chart instead of a fake "Other" slice.
+String? _categoryOf(
   Map<String, dynamic> checkIn, {
   Map<String, String> categoryBySpotId = const {},
   Map<String, String> categoryBySpotName = const {},
@@ -408,7 +431,7 @@ String _categoryOf(
     if (fromName != null) return fromName;
   }
 
-  return 'Other';
+  return null;
 }
 
 String _municipalityOf(Map<String, dynamic> checkIn) {
