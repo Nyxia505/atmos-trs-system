@@ -27,7 +27,7 @@ void main() {
     expect(result.textSummary, contains('Oroquieta City'));
     expect(result.textSummary, contains('Ozamis City'));
     expect(result.textSummary, contains('GRAND TOTAL: 3 check-ins'));
-    expect(result.csv, contains('Oroquieta City,2,2'));
+    expect(result.csv, contains('"Oroquieta City",2,2'));
   });
 
   test('buildProvincialAtmosReport includes provincial scope', () {

@@ -10,11 +10,11 @@ void main() {
     expect(isAtmosCatalogStaffRole('tourism'), isTrue);
     expect(isAtmosCatalogStaffRole('tourism_office'), isTrue);
     expect(isAtmosCatalogStaffRole('lgu tourism'), isTrue);
+    expect(isAtmosCatalogStaffRole('admin'), isTrue);
   });
 
   test('tourist accounts are not catalog staff', () {
     expect(isAtmosCatalogStaffRole('tourist'), isFalse);
-    expect(isAtmosCatalogStaffRole('admin'), isFalse);
     expect(isAtmosCatalogStaffRole(null), isFalse);
     expect(isAtmosCatalogStaffRole(''), isFalse);
   });

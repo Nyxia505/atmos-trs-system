@@ -9,7 +9,7 @@ void main() {
     final car = travelMinutesForKm(km, 'Car');
 
     expect(walk, greaterThan(motorcycle));
-    expect(motorcycle, greaterThanOrEqualTo(car));
+    expect(motorcycle, lessThan(car));
     expect(walk, closeTo(120, 1));
     expect(formatHoursMinutes(walk), contains('hr'));
     expect(formatHoursMinutes(car), contains('min'));

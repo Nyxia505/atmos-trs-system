@@ -256,7 +256,11 @@ class RoadTravelService {
 
     double minutes;
     int minHop;
-    if (key.contains('motor')) {
+    if (key.contains('walk')) {
+      // Pedestrian pace on provincial roads (~5 km/h).
+      minutes = (km / 5.0) * 60.0;
+      minHop = 1;
+    } else if (key.contains('motor')) {
       // Quicker weaving on short provincial hops; gain shrinks on longer runs.
       final factor = km <= 8 ? 0.82 : (km <= 25 ? 0.88 : 0.92);
       minutes = driveMin * factor + (km <= 3 ? 2.0 : 1.0);

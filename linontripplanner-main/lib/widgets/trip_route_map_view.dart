@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart' show LatLng;
 
 import '../data.dart';
@@ -133,7 +134,11 @@ class TripRouteMapViewState extends State<TripRouteMapView> {
   @override
   void initState() {
     super.initState();
-    _fetchDirections();
+    // Parent screens listen with setState. Fetching here runs during the
+    // first build, so wait until that frame finishes.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _fetchDirections();
+    });
   }
 
   @override
@@ -173,16 +178,28 @@ class TripRouteMapViewState extends State<TripRouteMapView> {
   }
 
   void _emitDirectionsStatus() {
-    widget.onDirectionsStatus?.call(
-      TripRouteDirectionsStatus(
-        loading: _loadingDirections,
-        failed: _directionsFailed,
-        errorStatus: _directionsErrorStatus,
-        errorMessage: _directionsErrorMessage,
-        routeKm: _routeKm,
-        routeMinutes: _routeMinutes,
-      ),
+    final callback = widget.onDirectionsStatus;
+    if (callback == null) return;
+    final status = TripRouteDirectionsStatus(
+      loading: _loadingDirections,
+      failed: _directionsFailed,
+      errorStatus: _directionsErrorStatus,
+      errorMessage: _directionsErrorMessage,
+      routeKm: _routeKm,
+      routeMinutes: _routeMinutes,
     );
+    void emit() {
+      if (!mounted) return;
+      widget.onDirectionsStatus?.call(status);
+    }
+
+    final phase = WidgetsBinding.instance.schedulerPhase;
+    if (phase == SchedulerPhase.idle ||
+        phase == SchedulerPhase.postFrameCallbacks) {
+      emit();
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) => emit());
+    }
   }
 
   /// Public retry for parent screens (e.g. ATMOS spot directions sheet).

@@ -43,7 +43,6 @@ abstract final class GuestStartupRoutes {
 
   static const Set<String> signedInDestinations = {
     '/dashboard',
-    '/landing',
     '/verify-otp',
     '/qr-resume',
     '/tourist-qr-success',

@@ -12,7 +12,7 @@ void main() {
         OriginPlaceCount(place: 'Japan', male: 1, female: 0),
       ],
     );
-    final now = DateTime(2026, 10, 16, 15);
+    final now = DateTime.utc(2026, 10, 16, 7); // 15:00 Asia/Manila
     final stats = VisitAnalyticsSnapshot.build(
       now: now,
       range: 'This Week',
@@ -22,7 +22,7 @@ void main() {
           'municipality': 'Oroquieta City',
           'spot_name': 'Cotta Fort',
           'spotCategory': 'Historical',
-          'timestamp': DateTime(2026, 10, 16, 14),
+          'timestamp': DateTime.utc(2026, 10, 16, 6), // 14:00 Asia/Manila
           'visitorCount': 4,
           'originBreakdown': origin.toMap(),
         },
@@ -30,14 +30,14 @@ void main() {
           'userId': 'no-origin',
           'municipality': 'Ozamis City',
           'spot_name': 'Plaza',
-          'timestamp': DateTime(2026, 10, 16, 9),
+          'timestamp': DateTime.utc(2026, 10, 16, 1), // 09:00 Asia/Manila
           'visitorCount': 1,
         },
         {
           'userId': 'kid',
           'municipality': 'Jimenez',
           'spot_name': 'Falls',
-          'timestamp': DateTime(2026, 10, 16, 11),
+          'timestamp': DateTime.utc(2026, 10, 16, 3), // 11:00 Asia/Manila
           'visitorCount': 1,
           'touristProfile': {
             'sex': 'Male',
